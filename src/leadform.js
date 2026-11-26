@@ -1151,6 +1151,16 @@ export function renderLeadForm(form, mount, callbacks) {
   if (conditional || sums.size) {
     for (const control of controls.values()) control.addEventListener("input", () => show(-1));
   }
+  // A problem goes as soon as the field it's about is changed: left up, a
+  // corrected address still read "Please enter a valid email address."
+  // until the next press.
+  for (const control of controls.values()) {
+    control.addEventListener("input", () => {
+      if (control.getAttribute("aria-invalid") !== "true") return;
+      control.setAttribute("aria-invalid", "false");
+      error.textContent = "";
+    });
+  }
   // A calculator is never sent, so without this there would be no trace of it
   // at all and the owner could never see what people price. One custom event
   // per form, as the page or the popup goes away, carrying the figure and the

@@ -6,6 +6,7 @@
 // api: selector(element) → string, submit(report) → Promise<{ ok, message }>,
 // capture() → called as the form opens, before the visitor clicks anything
 // else, so the page snapshot shows what they were looking at.
+// hidden() → whether the visitor hid the tab this session, hide() → hides it.
 // Returns { open(), isOpen(), remove() }.
 //
 // The form that asks for a testimonial is here too (renderTestimonial, at the
@@ -24,6 +25,7 @@ const DEFAULT_TEXTS = {
   send: "Send",
   thanks: "Thanks! We've got it.",
   close: "Close",
+  hide: "Hide the feedback tab",
 };
 
 // The colours the box is drawn in. The owner can pick its background; the
@@ -176,13 +178,22 @@ const css = (color, s, left, font) => `
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   .root { font: 14px/1.4 ${font || SYSTEM_FONT}; color: ${s.fg}; }
+  .dock {
+    position: fixed; z-index: 2147482999; bottom: 96px; ${left ? "left: 0; align-items: flex-start;" : "right: 0; align-items: flex-end;"}
+    display: flex; flex-direction: column; gap: 4px;
+  }
   .launch {
-    position: fixed; z-index: 2147482999; bottom: 96px; ${left ? "left: 0; border-radius: 0 8px 8px 0;" : "right: 0; border-radius: 8px 0 0 8px;"}
+    ${left ? "border-radius: 0 8px 8px 0;" : "border-radius: 8px 0 0 8px;"}
     writing-mode: vertical-rl; ${left ? "transform: rotate(180deg);" : ""}
     border: 0; padding: 12px 8px; cursor: pointer; font: 600 13px/1 ${font || "system-ui, sans-serif"}; letter-spacing: .02em;
     background: ${color}; color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.18);
   }
   .launch:focus-visible { outline: 3px solid ${color}55; outline-offset: 2px; }
+  .hide {
+    width: 20px; height: 20px; margin: 0 4px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+    background: rgba(0,0,0,.55); color: #fff; font: 12px/20px system-ui, sans-serif; opacity: .7;
+  }
+  .hide:hover, .hide:focus-visible { opacity: 1; }
   .panel {
     position: fixed; z-index: 2147483000; bottom: 16px; ${left ? "left: 16px;" : "right: 16px;"}
     width: calc(100vw - 32px); max-width: 360px; padding: 16px; border-radius: 12px;
@@ -296,8 +307,17 @@ export function renderFeedback(settings, api) {
   let stopPicking = null; // ends "point at it", whose listeners are on the page
   let state = { category: categories[0] || "other", message: "", email: "", element: null };
 
-  if (settings.button !== false) {
-    launch = el("button", { class: "launch", type: "button", text: texts.button, onclick: () => open() });
+  // The tab's ✕ hides it until the browser tab closes; the site's own link
+  // still opens the form.
+  if (settings.button !== false && !api.hidden?.()) {
+    launch = el("div", { class: "dock" }, [
+      el("button", { class: "hide", type: "button", "aria-label": texts.hide, title: texts.hide, text: "✕", onclick: () => {
+        api.hide?.();
+        launch.remove();
+        launch = null;
+      } }),
+      el("button", { class: "launch", type: "button", text: texts.button, onclick: () => open() }),
+    ]);
     wrap.append(launch);
   }
 
@@ -311,7 +331,7 @@ export function renderFeedback(settings, api) {
     document.removeEventListener("keydown", onKey, true);
     if (launch) {
       launch.hidden = false;
-      launch.focus({ preventScroll: true });
+      launch.lastChild.focus({ preventScroll: true });
     }
   }
 

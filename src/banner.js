@@ -54,6 +54,9 @@ ${['accept', 'decline', 'customize', 'save'].map((name) => {
   .cb-list input:disabled { cursor: default; opacity: .6; }
   .cb-list em { display: block; font-style: normal; font-size: 12px; opacity: .65; margin-top: 2px; }
   .cb .cb-id { flex: 1 1 100%; margin: 0; font-size: 12px; opacity: .6; }
+  .cb .cb-credit { flex: 1 1 100%; max-width: none; margin: 0; font-size: 11px; opacity: .6; text-align: center; }
+  .cb .cb-credit a { text-decoration: none; }
+  .cb .cb-credit a:hover { text-decoration: underline; }
   @media (max-width: 480px) {
     .cb-corner { left: 8px; right: 8px; bottom: 8px; max-width: none; }
     .cb-buttons { width: 100%; flex-wrap: wrap; }
@@ -162,6 +165,20 @@ export function renderBanner(b, answer, current = null, consentId = "") {
     }
     item.append(input, caption);
     list.append(item);
+  }
+  // "Powered by SiteGoose", only when the owner turned it on (poweredBy). The
+  // words and the address are fixed here, as in the other widgets' credit(),
+  // and it has no part name, so the site's CSS doesn't reach it.
+  if (b.poweredBy === true) {
+    const credit = document.createElement("p");
+    credit.className = "cb-credit";
+    const link = document.createElement("a");
+    link.href = "https://sitegoose.com/?utm_source=powered-by&utm_medium=cookie-banner";
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "Powered by SiteGoose";
+    credit.append(link);
+    box.append(credit);
   }
   if (current && consentId) {
     const id = root.querySelector(".cb-id");

@@ -3396,7 +3396,8 @@ async function startReplay() {
 // screen size and the page's recent script errors, failed requests and
 // console errors. window.analytics.feedback() opens the page's form from the
 // site's own link, also when the button is hidden; analytics.feedback(id)
-// opens that button's form.
+// opens that button's form. The tab's ✕ hides every button until the browser
+// tab closes: one session storage note, written only on that click.
 //
 // Buttons with snapshots on also send a masked copy of the page (snapshot.js,
 // like heatmaps) as it was when the form opened, uploaded after the report.
@@ -3412,6 +3413,7 @@ let feedbackShown = null;
 // Set once the page has loaded, so the first button doesn't slow it down.
 let feedbackReady = false;
 let feedbackQueue = Promise.resolve();
+const FEEDBACK_HIDDEN_KEY = `analytics:feedback-hidden:${siteid}`;
 const queueFeedback = (task) => (feedbackQueue = feedbackQueue.then(task).catch(() => {}));
 const scheduleFeedback = () => (feedbackReady ? queueFeedback(updateFeedback) : Promise.resolve());
 
@@ -3446,6 +3448,16 @@ async function showFeedback(settings) {
       };
     },
     submit: (report) => sendFeedback({ ...report, widget_id: settings.id || "" }),
+    hidden: () => {
+      try {
+        return sessionStorage.getItem(FEEDBACK_HIDDEN_KEY) === "1";
+      } catch { return false; }
+    },
+    hide: () => {
+      try {
+        sessionStorage.setItem(FEEDBACK_HIDDEN_KEY, "1");
+      } catch { /* optional storage: hidden on this page only */ }
+    },
   });
   feedbackShown = { id: settings.id, widget };
 }
@@ -5519,6 +5531,14 @@ document.addEventListener("submit", (e) => {
   const action = form.getAttribute("action");
   const handleHere = !e.defaultPrevented && (!action || action === "#");
   if (handleHere) e.preventDefault();
+  // A required field left empty or a value in the wrong shape: the site
+  // wouldn't take it either (a novalidate form checks in its own script), so
+  // nothing is filed. Form analytics counts it as a failed attempt. When the
+  // form is ours to handle, the browser shows what's wrong instead.
+  if (!form.checkValidity()) {
+    if (handleHere) form.reportValidity();
+    return;
+  }
   // Named like form analytics names it, so the Forms page lines them up.
   const name = autoText(form.getAttribute("data-analytics-capture") || form.getAttribute("data-analytics-form")) || formLabel(form) || "Website form";
   const body = {
