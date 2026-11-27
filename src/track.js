@@ -1098,6 +1098,9 @@ const ERRORS_OFF_KEY = `analytics:errorsoff:${siteid}`;
 // This session's replay decision (see startReplay).
 const REPLAY_KEY = `analytics:replay:${siteid}`;
 const EXTENSION_URL = /(?:chrome|moz|safari(?:-web)?|ms-browser)-extension:\/\//;
+// The browser's notice that a ResizeObserver changed the layout within one
+// frame: harmless, nothing to fix, and no code of the site's threw.
+const BROWSER_NOISE = /^ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)\.?$/;
 let errorsOff = false;
 try {
   errorsOff = tabStore().getItem(ERRORS_OFF_KEY) === "1";
@@ -1138,7 +1141,7 @@ function captureError(error, message, file, line, col, kind, typeName) {
     }
   }
   text = String(text || "").replace(/^Uncaught\s+/, "");
-  if (!text || (text === "Script error." && !file)) return;
+  if (!text || (text === "Script error." && !file) || BROWSER_NOISE.test(text)) return;
   const stack = isError && typeof error.stack === "string" ? error.stack : "";
   if (EXTENSION_URL.test(file || "") || EXTENSION_URL.test(stack.split("\n").find((l) => /:\d+:\d+/.test(l)) || "")) return;
   const type = typeName ||
