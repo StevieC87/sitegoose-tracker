@@ -1500,6 +1500,11 @@ function backgroundOf(el) {
   return [255, 255, 255, 1];
 }
 
+// What a check measured on an element, sent after its sample so the
+// dashboard can say how far off it is: "2.8:1 #999999 on #ffffff".
+const sampleNotes = new WeakMap();
+const hex = (color) => `#${color.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+
 const A11Y_CHECKS = {
   // Images without alt text (decorative images should have alt="").
   img_alt: () => [...document.querySelectorAll("img:not([alt])")]
@@ -1568,7 +1573,10 @@ const A11Y_CHECKS = {
       const ratio = (hi + 0.05) / (lo + 0.05);
       const size = parseFloat(style.fontSize);
       const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
-      if (ratio < (large ? 3 : 4.5)) bad.push(el);
+      if (ratio < (large ? 3 : 4.5)) {
+        sampleNotes.set(el, `${(Math.floor(ratio * 10) / 10).toFixed(1)}:1 ${hex(fg)} on ${hex(bg)}`);
+        bad.push(el);
+      }
     }
     return bad;
   },
@@ -1662,7 +1670,7 @@ function runA11yChecks(path) {
       // Each sample with the element's path (the heatmap's selector), so the
       // dashboard can point at it on the page's copy. No text either way.
       const picked = found.slice(0, HEALTH_SAMPLE_MAX);
-      if (found.length) issues.push({ rule, count: found.length, samples: picked.map(describe), selectors: picked.map(selectorOf) });
+      if (found.length) issues.push({ rule, count: found.length, samples: picked.map((el) => [describe(el), sampleNotes.get(el)].filter(Boolean).join(" ")), selectors: picked.map(selectorOf) });
     } catch { /* one check failing should not stop the rest */ }
   }
   // Sent with no issues too, so the report knows the page was checked.
@@ -2597,6 +2605,54 @@ const CATEGORIES_KEY = `analytics:consentcats:${siteid}`;
 // A random ID for this device's answers, sent with each one, so a visitor's
 // consent can be looked up in the consent log (shown in the banner's switches).
 const CONSENT_ID_KEY = `analytics:consentid:${siteid}`;
+// "Stop recording me" (Settings → Replays): the dashboard opens the site with
+// ?sg_replays=off#sg_replays=off (a redirect on the site keeps one or the
+// other), and this browser is never recorded on this address again;
+// sg_replays=on undoes it. Not a secret: it only stops recording, which any
+// visitor can do anyway. The link's parameter is taken out of the address.
+// Only someone who opens the link has anything stored by it, at their asking.
+const NO_REPLAY_KEY = `analytics:noreplay:${siteid}`;
+function replaySwitchFromLink() {
+  const value = new URLSearchParams(location.search).get("sg_replays")
+    || new URLSearchParams(location.hash.slice(1)).get("sg_replays");
+  if (value !== "off" && value !== "on") return;
+  try {
+    if (value === "off") localStorage.setItem(NO_REPLAY_KEY, "1");
+    else localStorage.removeItem(NO_REPLAY_KEY);
+    // This tab's earlier decision is asked again.
+    tabStore().removeItem(REPLAY_KEY);
+  } catch {
+    return;
+  }
+  const url = new URL(location.href);
+  url.searchParams.delete("sg_replays");
+  if (url.hash === `#sg_replays=${value}`) url.hash = "";
+  try {
+    history.replaceState(history.state, "", url.href);
+  } catch { /* the address keeps the parameter */ }
+  const show = () => {
+    const host = document.createElement("div");
+    const note = document.createElement("div");
+    note.setAttribute("role", "status");
+    note.textContent = value === "off"
+      ? "Session recording is off in this browser on this address."
+      : "This browser can be recorded again on this address.";
+    note.style.cssText = "position:fixed;z-index:2147483647;left:50%;bottom:24px;transform:translateX(-50%);max-width:calc(100vw - 32px);padding:10px 16px;border-radius:8px;background:#111827;color:#fff;font:14px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.2)";
+    host.attachShadow({ mode: "closed" }).append(note);
+    document.body.append(host);
+    setTimeout(() => host.remove(), 6000);
+  };
+  if (document.body) show();
+  else document.addEventListener("DOMContentLoaded", show, { once: true });
+}
+function replayOffHere() {
+  try {
+    return localStorage.getItem(NO_REPLAY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+replaySwitchFromLink();
 let replayStarted = false;
 let replayRecorder = null;
 
@@ -3331,7 +3387,8 @@ async function startReplay() {
       // lead_up: this tracker can keep a visit in memory until a feedback report.
       // Europe-only banners: visitors elsewhere are recorded until they say no.
       // only_pages: this tracker's recorder pauses outside the site's tracked pages.
-      body: JSON.stringify({ siteid, session_id: sessionId, consent: consent === true || europeImplied(), declined: consent === false, lead_up: true, only_pages: true }),
+      // excluded: this browser was opened with "Stop recording me".
+      body: JSON.stringify({ siteid, session_id: sessionId, consent: consent === true || europeImplied(), declined: consent === false, lead_up: true, only_pages: true, excluded: replayOffHere() }),
     });
     if (!response.ok) return;
     decision = { session: sessionId, at: Date.now(), ...(await response.json()) };
@@ -3353,7 +3410,8 @@ async function startReplay() {
       } catch { /* optional storage */ }
     }
   }
-  if (!decision.record || !decision.token) {
+  // Also covers a decision another tab took before the link was opened.
+  if (!decision.record || !decision.token || replayOffHere()) {
     noReplayLog();
     return;
   }
