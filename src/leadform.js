@@ -830,7 +830,13 @@ export function renderLeadForm(form, mount, callbacks) {
   if (!mount) document.addEventListener("keydown", onKey, true);
   // A click on the page beside a centred form closes it only when the owner
   // said so: someone halfway through typing shouldn't lose it to a stray click.
-  if (mode === "center" && mo.outside === true) wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+  // A press that starts in a field and ends beside it (selecting text) is a
+  // click on the page beside it too: only one that started there counts.
+  if (mode === "center" && mo.outside === true) {
+    let pressed = null;
+    wrap.addEventListener("pointerdown", (e) => { pressed = e.target; });
+    wrap.addEventListener("click", (e) => { if (e.target === wrap && pressed === wrap) close(); });
+  }
 
   // One control per field, except radio and tick-box groups, whose options
   // each get an input of their own and are read out of `picks`.

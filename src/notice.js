@@ -792,7 +792,11 @@ export function renderPopup(notice, callbacks) {
   const shade = size === "corner" ? null : el("div", { class: "shade", part: "backdrop", onclick: () => { if (outside) close(); } });
   const wrap = el("div", { class: "wrap" }, [pop]);
   // A click beside the popup is a click on the shade.
-  if (shade) wrap.addEventListener("click", (e) => { if (outside && e.target === wrap) close(); });
+  // Only a press that started beside it: selecting the code or the text and
+  // letting go beside it isn't a click beside it.
+  let pressed = null;
+  if (shade) wrap.addEventListener("pointerdown", (e) => { pressed = e.target; });
+  if (shade) wrap.addEventListener("click", (e) => { if (outside && e.target === wrap && pressed === wrap) close(); });
   wrap.style.pointerEvents = shade ? "auto" : "";
 
   const onKey = (e) => {

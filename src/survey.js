@@ -428,7 +428,13 @@ export function renderSurvey(survey, callbacks, mount = null) {
   };
   if (!inline) document.addEventListener("keydown", onKey, true);
   // A click beside a centred survey closes it only when the owner said so.
-  if (position === "center" && mo.outside === true) wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+  // Only a press that started beside it: one that started in the answer box
+  // (selecting text) and ended beside it isn't a click beside it.
+  if (position === "center" && mo.outside === true) {
+    let pressed = null;
+    wrap.addEventListener("pointerdown", (e) => { pressed = e.target; });
+    wrap.addEventListener("click", (e) => { if (e.target === wrap && pressed === wrap) close(); });
+  }
 
   const thanks = () => {
     // Every question skipped: nothing was answered, so it closes as ✕ would.
