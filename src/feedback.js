@@ -171,9 +171,99 @@ const followLook = (kind, host, root, look, draw) => {
   return { update, stop };
 };
 
+// How a popup comes in and goes out, and the page behind it: a widget's
+// `motion` ({ in, out, speed, shade, blur, close_outside, nudge }). Every
+// value is settled against the tables here, so nothing saved reaches the CSS
+// as it came. Kept the same in leadform, survey, notice and feedback
+// (test/siteLook.test.js); the dashboard's copy is features/widgets/motion.jsx,
+// the backend's shared/animation.js.
+const MOTION = {
+  zoom: "opacity: 0; transform: scale(.92);",
+  fade: "opacity: 0;",
+  up: "opacity: 0; transform: translateY(48px);",
+  down: "opacity: 0; transform: translateY(-48px);",
+  side: "opacity: 0; transform: translateX(64px);",
+  none: "",
+};
+// Milliseconds in, then out.
+const SPEEDS = { normal: [400, 220], quick: [240, 150], slow: [650, 360] };
+// How dark the page behind goes; unset keeps the widget's own, between the two.
+const SHADES = { light: ".2", dark: ".7" };
+const listed = (table, key) => typeof key === "string" && Object.prototype.hasOwnProperty.call(table, key);
+// `legacy`: a notice's `animation`, from before `motion`. `outside` stays null
+// when unset: each widget has its own default for a click beside it.
+const motionOf = (motion, legacy) => {
+  const m = motion && typeof motion === "object" ? motion : {};
+  const into = listed(MOTION, m.in) ? m.in : listed(MOTION, legacy) ? legacy : "zoom";
+  return {
+    in: into,
+    out: listed(MOTION, m.out) ? m.out : into,
+    speed: listed(SPEEDS, m.speed) ? m.speed : "normal",
+    shade: listed(SHADES, m.shade) ? SHADES[m.shade] : "",
+    blur: m.blur === true,
+    outside: typeof m.close_outside === "boolean" ? m.close_outside : null,
+    nudge: m.nudge === true,
+  };
+};
+// `left`: a widget on the left comes in from the left.
+const motionFrom = (name, left) => (name === "side" && left ? MOTION.side.replace("64px", "-64px") : MOTION[name]);
+// `mo` is motionOf's. `box` comes in; `shade` fades with it; `dim` is the
+// layer that darkens the page, recoloured and blurred as picked; `sheet`: on a
+// phone the box is a sheet at the bottom, so it rises from there. A visitor
+// who asks for less motion gets a short fade instead of the movement.
+const motionCss = (mo, { box, shade = "", dim = "", left = false, sheet = false }) => {
+  const [into, out] = SPEEDS[mo.speed];
+  const both = shade ? `${box}, ${shade}` : box;
+  const outs = shade ? `${box}.out, ${shade}.out` : `${box}.out`;
+  return `
+  ${mo.in === "none" ? `${both} { animation: none; }` : `${box} { animation: sg-in ${into}ms cubic-bezier(.2,.8,.2,1) backwards; }
+  ${shade ? `${shade} { animation: sg-fade-in ${Math.round(into * 0.75)}ms ease-out backwards; }` : ""}`}
+  ${mo.out === "none" ? `${outs} { animation: none; }` : `${box}.out { animation: sg-out ${out}ms ease-in forwards; }
+  ${shade ? `${shade}.out { animation: sg-fade-out ${out}ms ease-in forwards; }` : ""}`}
+  ${dim && (mo.shade || mo.blur) ? `${dim} { ${mo.shade ? `background: rgba(0,0,0,${mo.shade});` : ""}${mo.blur ? " -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);" : ""} }` : ""}
+  @keyframes sg-in { from { ${motionFrom(mo.in, left)} } }
+  @keyframes sg-out { to { ${motionFrom(mo.out, left)} } }
+  @keyframes sg-fade-in { from { opacity: 0; } }
+  @keyframes sg-fade-out { to { opacity: 0; } }
+  @keyframes sg-rise { from { transform: translateY(100%); } }
+  @keyframes sg-sink { to { transform: translateY(100%); } }
+  ${sheet ? `@media (max-width: 600px) {
+    ${mo.in === "none" ? "" : `${box} { animation-name: sg-rise; }`}
+    ${mo.out === "none" ? "" : `${box}.out { animation-name: sg-sink; }`}
+  }` : ""}
+  @media (prefers-reduced-motion: reduce) {
+    ${mo.in === "none" ? "" : `${both} { animation-name: sg-fade-in; animation-duration: 150ms; }`}
+    ${mo.out === "none" ? "" : `${outs} { animation-name: sg-fade-out; animation-duration: 150ms; }`}
+  }`;
+};
+// A floating button's one nudge (`.nudge`), `axis` the way it moves: a
+// translate, so it adds to a button's own transform rather than replacing it.
+const nudgeCss = (axis) => `
+  .nudge { animation: sg-nudge .9s ease-in-out 1; }
+  @keyframes sg-nudge { 20%, 60% { translate: ${axis}; } 40%, 80% { translate: 0 0; } }
+  @media (prefers-reduced-motion: reduce) { .nudge { animation: none; } }`;
+// Once a page load for each kind of button, four seconds after it appears,
+// and only if it's still showing: a reminder, never a nag.
+const nudged = new Set();
+const nudge = (node, kind) => {
+  if (nudged.has(kind)) return;
+  nudged.add(kind);
+  setTimeout(() => { if (node.isConnected && !node.hidden && !node.closest?.("[hidden]")) node.classList.add("nudge"); }, 4000);
+};
+// Plays the way out, then `done`. A timer rather than animationend, which
+// never comes without motion.
+const motionOut = (mo, nodes, done) => {
+  for (const node of nodes) node?.classList.add("out");
+  if (mo.out === "none") return done();
+  const less = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  setTimeout(done, less ? 160 : SPEEDS[mo.speed][1] + 10);
+};
+
 const SYSTEM_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
-const css = (color, s, left, font) => `
+// `mo`: settings.motion as motionOf settled it. A panel drawn again in place
+// (an error, the thank-you) is `.still`: only opening it plays the way in.
+const css = (color, s, left, font, mo) => `
   :host { all: initial; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
@@ -232,6 +322,9 @@ const css = (color, s, left, font) => `
     padding: 8px 14px; border-radius: 99px; background: #111827; color: #fff; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.25);
   }
   .box { position: fixed; z-index: 2147483000; pointer-events: none; border: 2px solid ${color}; background: ${color}1a; border-radius: 4px; }
+  ${motionCss(mo, { box: ".panel", left })}
+  .panel.still:not(.out) { animation: none; }
+  ${nudgeCss(left ? "6px 0" : "-6px 0")}
 `;
 
 const el = (tag, attrs = {}, children = []) => {
@@ -284,6 +377,7 @@ function describe(target) {
 }
 
 export function renderFeedback(settings, api) {
+  const mo = motionOf(settings.motion);
   const texts = { ...DEFAULT_TEXTS, ...(settings.texts || {}) };
   const categories = (settings.categories || ["bug", "idea", "other"]).filter((c) => ["bug", "idea", "other"].includes(c));
 
@@ -294,7 +388,7 @@ export function renderFeedback(settings, api) {
   const site = followLook("feedback", host, root, settings, (seen, font) => {
     // Six digits only: the CSS appends a two-digit alpha to it.
     const color = /^#[0-9a-f]{6}$/i.test(seen.color || "") ? seen.color : "#2563eb";
-    style.textContent = css(color, surface(seen), settings.position === "left", font);
+    style.textContent = css(color, surface(seen), settings.position === "left", font, mo);
   });
   const wrap = el("div", { class: "root" });
   root.append(wrap);
@@ -319,6 +413,7 @@ export function renderFeedback(settings, api) {
       el("button", { class: "launch", type: "button", text: texts.button, onclick: () => open() }),
     ]);
     wrap.append(launch);
+    if (mo.nudge) nudge(launch.lastChild, "feedback");
   }
 
   const onKey = (e) => {
@@ -326,8 +421,9 @@ export function renderFeedback(settings, api) {
   };
 
   function close() {
-    panel?.remove();
+    const going = panel;
     panel = null;
+    if (going) motionOut(mo, [going], () => going.remove());
     document.removeEventListener("keydown", onKey, true);
     if (launch) {
       launch.hidden = false;
@@ -451,14 +547,16 @@ export function renderFeedback(settings, api) {
       }
       state = { category: categories[0] || "other", message: "", email: "", element: null };
       // The status is the thank-you alone, so a screen reader isn't read the line under it.
-      const done = el("div", { class: "panel", part: "box" }, [el("p", { class: "thanks", role: "status", text: texts.thanks }), ...(api.branded ? [credit()] : [])]);
+      const done = el("div", { class: "panel still", part: "box" }, [el("p", { class: "thanks", role: "status", text: texts.thanks }), ...(api.branded ? [credit()] : [])]);
       panel.replaceWith(done);
       panel = done;
       setTimeout(() => { if (panel === done) close(); }, 2500);
     });
 
-    if (panel) panel.replaceWith(form);
-    else wrap.append(form);
+    if (panel) {
+      form.classList.add("still");
+      panel.replaceWith(form);
+    } else wrap.append(form);
     panel = form;
     if (!error) message.focus({ preventScroll: true });
   }
@@ -508,7 +606,8 @@ const TESTIMONIAL_TEXTS = {
   close: "Close",
 };
 
-const testimonialCss = (color, s, position, font) => `
+// `mo` and `.still` as in the feedback form's css.
+const testimonialCss = (color, s, position, font, mo) => `
   :host { all: initial; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
@@ -516,7 +615,7 @@ const testimonialCss = (color, s, position, font) => `
   .shade { position: fixed; z-index: 2147482999; inset: 0; background: rgba(0,0,0,.4); }
   .panel {
     position: fixed; z-index: 2147483000; width: calc(100vw - 32px); max-width: 380px; max-height: calc(100vh - 32px); overflow: auto;
-    ${position === "center" ? "top: 50%; left: 50%; transform: translate(-50%, -50%);" : `bottom: 16px; ${position === "left" ? "left: 16px;" : "right: 16px;"}`}
+    ${position === "center" ? "inset: 0; height: fit-content; margin: auto;" : `bottom: 16px; ${position === "left" ? "left: 16px;" : "right: 16px;"}`}
     padding: 16px; border-radius: 12px; background: ${s.bg}; border: 1px solid ${s.line};
     box-shadow: 0 10px 30px rgba(0,0,0,.2); display: flex; flex-direction: column; gap: 12px;
   }
@@ -544,6 +643,11 @@ const testimonialCss = (color, s, position, font) => `
   .credit { margin: 10px 0 0; font-size: 12px; font-weight: 400; opacity: 0.7; }
   .credit a { color: inherit; text-decoration: none; }
   .credit a:hover { text-decoration: underline; }
+  ${position === "center" ? `@media (max-width: 600px) {
+    .panel { inset: auto 0 0 0; margin: 0; width: 100%; max-width: none; max-height: 88vh; border-radius: 12px 12px 0 0; border-bottom: 0; }
+  }` : ""}
+  ${motionCss(mo, { box: ".panel", shade: position === "center" ? ".shade" : "", dim: position === "center" ? ".shade" : "", left: position === "left", sheet: position === "center" })}
+  .panel.still:not(.out) { animation: none; }
 `;
 
 export function renderTestimonial(form, api) {
@@ -554,6 +658,7 @@ export function renderTestimonial(form, api) {
     return { remove() {} };
   }
   const position = ["left", "center"].includes(form.position) ? form.position : "right";
+  const mo = motionOf(form.motion);
 
   const host = document.createElement("div");
   host.setAttribute("data-noanalytics", "");
@@ -562,7 +667,7 @@ export function renderTestimonial(form, api) {
   const site = followLook("testimonial", host, root, form, (seen, font) => {
     // Six digits only: the CSS appends a two-digit alpha to it.
     const color = /^#[0-9a-f]{6}$/i.test(seen.color || "") ? seen.color : "#2563eb";
-    style.textContent = testimonialCss(color, surface(seen), position, font);
+    style.textContent = testimonialCss(color, surface(seen), position, font, mo);
   });
   const wrap = el("div", { class: "root" });
   root.append(wrap);
@@ -573,16 +678,19 @@ export function renderTestimonial(form, api) {
   let sent = false;
   let state = { text: "", rating: 0, name: "", role: "", email: "", consent: false };
 
-  const finish = () => {
+  // `played`: the visitor closed it, so it goes out the way it came in;
+  // taken away by the tracker (remove), it just goes.
+  const finish = (played) => {
     if (gone) return;
     gone = true;
     document.removeEventListener("keydown", onKey, true);
     site.stop();
-    host.remove();
+    if (played === true) motionOut(mo, [...wrap.querySelectorAll(".panel, .shade")], () => host.remove());
+    else host.remove();
   };
   const close = () => {
     if (gone) return;
-    finish();
+    finish(true);
     api.closed(sent);
   };
   // A corner form isn't modal: Esc closes it only from inside, not when the
@@ -667,15 +775,21 @@ export function renderTestimonial(form, api) {
       }
       sent = true;
       // The status is the thank-you alone, so a screen reader isn't read the line under it.
-      wrap.querySelector(".panel").replaceWith(el("div", { class: "panel", part: "box" }, [
+      wrap.querySelector(".panel").replaceWith(el("div", { class: "panel still", part: "box" }, [
         el("p", { class: "thanks", role: "status", text: texts.thanks }), ...(api.branded ? [credit()] : []),
       ]));
       setTimeout(close, 2500);
     });
 
     const old = wrap.querySelector(".panel");
-    if (old) old.replaceWith(box);
-    else wrap.append(...(position === "center" ? [el("div", { class: "shade", onclick: close })] : []), box);
+    if (old) {
+      box.classList.add("still");
+      old.replaceWith(box);
+    } else {
+      // A click beside it closes it, unless the owner turned that off.
+      const shade = el("div", { class: "shade", part: "backdrop", onclick: () => { if (mo.outside !== false) close(); } });
+      wrap.append(...(position === "center" ? [shade] : []), box);
+    }
     if (!error) words.focus({ preventScroll: true });
   }
   render();

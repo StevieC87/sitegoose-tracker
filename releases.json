@@ -428,5 +428,15 @@
     "version": "1.0.97",
     "integrity": "sha384-i4XPpvie02yCll9epodLdzxh0eon8tjN1UKuL6x6xazxqlebc+7froFhjt8rLtzu",
     "released_at": "2026-11-28T15:46:49.986Z"
+  },
+  {
+    "version": "1.0.98",
+    "integrity": "sha384-/S2gLq0p4SuFW/xj86TE8HKKmCat8oNuWBxc/cmhf+LXL8/4C0Am4JYJ35snEc5n",
+    "released_at": "2026-11-29T08:37:43.837Z"
+  },
+  {
+    "version": "1.0.99",
+    "integrity": "sha384-N6BU/OkGHu8QjDp9LmjVmtzDACawQ4l3S820nLZmbgB1wLmo31WhB9V4CCNd3i/J",
+    "released_at": "2026-11-29T18:31:09.843Z"
   }
 ]

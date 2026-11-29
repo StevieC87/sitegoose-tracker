@@ -156,9 +156,98 @@ const followLook = (kind, host, root, look, draw) => {
   return { update, stop };
 };
 
+// How a popup comes in and goes out, and the page behind it: a widget's
+// `motion` ({ in, out, speed, shade, blur, close_outside, nudge }). Every
+// value is settled against the tables here, so nothing saved reaches the CSS
+// as it came. Kept the same in leadform, survey, notice and feedback
+// (test/siteLook.test.js); the dashboard's copy is features/widgets/motion.jsx,
+// the backend's shared/animation.js.
+const MOTION = {
+  zoom: "opacity: 0; transform: scale(.92);",
+  fade: "opacity: 0;",
+  up: "opacity: 0; transform: translateY(48px);",
+  down: "opacity: 0; transform: translateY(-48px);",
+  side: "opacity: 0; transform: translateX(64px);",
+  none: "",
+};
+// Milliseconds in, then out.
+const SPEEDS = { normal: [400, 220], quick: [240, 150], slow: [650, 360] };
+// How dark the page behind goes; unset keeps the widget's own, between the two.
+const SHADES = { light: ".2", dark: ".7" };
+const listed = (table, key) => typeof key === "string" && Object.prototype.hasOwnProperty.call(table, key);
+// `legacy`: a notice's `animation`, from before `motion`. `outside` stays null
+// when unset: each widget has its own default for a click beside it.
+const motionOf = (motion, legacy) => {
+  const m = motion && typeof motion === "object" ? motion : {};
+  const into = listed(MOTION, m.in) ? m.in : listed(MOTION, legacy) ? legacy : "zoom";
+  return {
+    in: into,
+    out: listed(MOTION, m.out) ? m.out : into,
+    speed: listed(SPEEDS, m.speed) ? m.speed : "normal",
+    shade: listed(SHADES, m.shade) ? SHADES[m.shade] : "",
+    blur: m.blur === true,
+    outside: typeof m.close_outside === "boolean" ? m.close_outside : null,
+    nudge: m.nudge === true,
+  };
+};
+// `left`: a widget on the left comes in from the left.
+const motionFrom = (name, left) => (name === "side" && left ? MOTION.side.replace("64px", "-64px") : MOTION[name]);
+// `mo` is motionOf's. `box` comes in; `shade` fades with it; `dim` is the
+// layer that darkens the page, recoloured and blurred as picked; `sheet`: on a
+// phone the box is a sheet at the bottom, so it rises from there. A visitor
+// who asks for less motion gets a short fade instead of the movement.
+const motionCss = (mo, { box, shade = "", dim = "", left = false, sheet = false }) => {
+  const [into, out] = SPEEDS[mo.speed];
+  const both = shade ? `${box}, ${shade}` : box;
+  const outs = shade ? `${box}.out, ${shade}.out` : `${box}.out`;
+  return `
+  ${mo.in === "none" ? `${both} { animation: none; }` : `${box} { animation: sg-in ${into}ms cubic-bezier(.2,.8,.2,1) backwards; }
+  ${shade ? `${shade} { animation: sg-fade-in ${Math.round(into * 0.75)}ms ease-out backwards; }` : ""}`}
+  ${mo.out === "none" ? `${outs} { animation: none; }` : `${box}.out { animation: sg-out ${out}ms ease-in forwards; }
+  ${shade ? `${shade}.out { animation: sg-fade-out ${out}ms ease-in forwards; }` : ""}`}
+  ${dim && (mo.shade || mo.blur) ? `${dim} { ${mo.shade ? `background: rgba(0,0,0,${mo.shade});` : ""}${mo.blur ? " -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);" : ""} }` : ""}
+  @keyframes sg-in { from { ${motionFrom(mo.in, left)} } }
+  @keyframes sg-out { to { ${motionFrom(mo.out, left)} } }
+  @keyframes sg-fade-in { from { opacity: 0; } }
+  @keyframes sg-fade-out { to { opacity: 0; } }
+  @keyframes sg-rise { from { transform: translateY(100%); } }
+  @keyframes sg-sink { to { transform: translateY(100%); } }
+  ${sheet ? `@media (max-width: 600px) {
+    ${mo.in === "none" ? "" : `${box} { animation-name: sg-rise; }`}
+    ${mo.out === "none" ? "" : `${box}.out { animation-name: sg-sink; }`}
+  }` : ""}
+  @media (prefers-reduced-motion: reduce) {
+    ${mo.in === "none" ? "" : `${both} { animation-name: sg-fade-in; animation-duration: 150ms; }`}
+    ${mo.out === "none" ? "" : `${outs} { animation-name: sg-fade-out; animation-duration: 150ms; }`}
+  }`;
+};
+// A floating button's one nudge (`.nudge`), `axis` the way it moves: a
+// translate, so it adds to a button's own transform rather than replacing it.
+const nudgeCss = (axis) => `
+  .nudge { animation: sg-nudge .9s ease-in-out 1; }
+  @keyframes sg-nudge { 20%, 60% { translate: ${axis}; } 40%, 80% { translate: 0 0; } }
+  @media (prefers-reduced-motion: reduce) { .nudge { animation: none; } }`;
+// Once a page load for each kind of button, four seconds after it appears,
+// and only if it's still showing: a reminder, never a nag.
+const nudged = new Set();
+const nudge = (node, kind) => {
+  if (nudged.has(kind)) return;
+  nudged.add(kind);
+  setTimeout(() => { if (node.isConnected && !node.hidden && !node.closest?.("[hidden]")) node.classList.add("nudge"); }, 4000);
+};
+// Plays the way out, then `done`. A timer rather than animationend, which
+// never comes without motion.
+const motionOut = (mo, nodes, done) => {
+  for (const node of nodes) node?.classList.add("out");
+  if (mo.out === "none") return done();
+  const less = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  setTimeout(done, less ? 160 : SPEEDS[mo.speed][1] + 10);
+};
+
 // `l` is the look as lookOf settled it, so every value here comes out of LOOKS;
-// `font` is the system stack or the site's own, already cleaned.
-const css = (color, s, mode, l, font) => {
+// `font` is the system stack or the site's own, already cleaned; `mo` is
+// look.motion as motionOf settled it.
+const css = (color, s, mode, l, font, mo) => {
   const [boxRadius, fieldRadius, buttonRadius] = LOOKS.radius[l.radius];
   const [pad, gap] = LOOKS.density[l.density];
   // Not the tick boxes, radios or a slider's track: only boxes you type in.
@@ -251,6 +340,8 @@ const css = (color, s, mode, l, font) => {
   .go.back { animation-name: lf-back; }
   @keyframes lf-in { from { opacity: 0; transform: translateX(14px); } }
   @keyframes lf-back { from { opacity: 0; transform: translateX(-14px); } }
+  @keyframes lf-fade { from { opacity: 0; } }
+  ${mode === "inline" ? "" : mo.in === "none" ? ".go { animation: none; }" : mo.in === "fade" ? ".go, .go.back { animation-name: lf-fade; }" : ""}
   @media (prefers-reduced-motion: reduce) { .go { animation: none; } .prog i { transition: none; } }
   .link { border: 0; background: none; color: inherit; opacity: .7; cursor: pointer; font: inherit; }
   .thanks { margin: 0 0 12px; font-weight: 600; }
@@ -279,6 +370,11 @@ const css = (color, s, mode, l, font) => {
     .side { flex-direction: column; }
     .side .media { width: 100%; aspect-ratio: 16 / 9; max-height: 160px; }
   }
+  ${mode === "center" ? `@media (max-width: 600px) {
+    .wrap { align-items: flex-end; padding: 0; }
+    .box { max-width: none; max-height: 88vh; overflow: auto; border-radius: ${boxRadius}px ${boxRadius}px 0 0; border-bottom: 0; }
+  }` : ""}
+  ${mode === "inline" ? "" : motionCss(mo, { box: ".box", shade: mode === "corner" ? "" : ".wrap", dim: mode === "center" ? ".wrap" : "", sheet: mode === "center" })}
 `;
 };
 
@@ -634,6 +730,7 @@ export function renderLeadForm(form, mount, callbacks) {
   // it: the page holds still under them and focus stays inside.
   const modal = mode === "center" || mode === "full";
   const l = lookOf(look);
+  const mo = motionOf(look.motion);
   // Leads are told apart by email, so it is required, unless the form asks
   // for a phone number instead (callbacks): then one of the two will do.
   const all = (form.fields || []).filter((f) => f && f.id && f.label);
@@ -655,7 +752,7 @@ export function renderLeadForm(form, mount, callbacks) {
   // The site's --sg-font comes before the look's own choice of font.
   const pageFont = (l.font === "site" && siteFont(mount || document.body)) || SYSTEM_FONT;
   const site = followLook("leadform", host, root, look, (seen, font) => {
-    style.textContent = css(accentOf(seen), surface(seen), mode, l, font || pageFont);
+    style.textContent = css(accentOf(seen), surface(seen), mode, l, font || pageFont, mo);
   });
   const box = el("div", mode === "inline" ? { class: "box", part: "box" } : { class: "box", part: "box", role: "dialog", "aria-modal": modal ? "true" : "false", "aria-labelledby": "t" });
   // With an image, the form goes in .main beside or under it. Full screen has
@@ -671,7 +768,9 @@ export function renderLeadForm(form, mount, callbacks) {
     })]);
     box.append(media, main);
   }
-  root.append(el("div", { class: "wrap" }, [box]));
+  // The shade behind a modal one is the site's to style too: ::part(backdrop).
+  const wrap = el("div", modal ? { class: "wrap", part: "backdrop" } : { class: "wrap" }, [box]);
+  root.append(wrap);
   (mount || document.body).append(host);
   site.update();
 
@@ -693,7 +792,7 @@ export function renderLeadForm(form, mount, callbacks) {
     if (modal) page.style.overflow = scrollWas;
     if (mount) return;
     site.stop();
-    host.remove();
+    motionOut(mo, [box, modal ? wrap : null], () => host.remove());
   };
   const close = () => {
     if (closed) return;
@@ -729,6 +828,9 @@ export function renderLeadForm(form, mount, callbacks) {
     }
   };
   if (!mount) document.addEventListener("keydown", onKey, true);
+  // A click on the page beside a centred form closes it only when the owner
+  // said so: someone halfway through typing shouldn't lose it to a stray click.
+  if (mode === "center" && mo.outside === true) wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
 
   // One control per field, except radio and tick-box groups, whose options
   // each get an input of their own and are read out of `picks`.
@@ -1274,12 +1376,14 @@ export function renderLauncher(form, onOpen) {
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
     button:focus-visible { outline: 3px solid ${color}66; outline-offset: 2px; }
+    ${nudgeCss("0 -6px")}
   `;
   });
   const button = el("button", { type: "button", "aria-haspopup": "dialog", text: form.targeting?.trigger?.label || "Contact us", onclick: onOpen });
   root.append(button);
   document.body.append(host);
   site.update();
+  if (motionOf(form.look?.motion).nudge) nudge(button, "leadform");
   return {
     show: (on) => { button.hidden = !on; },
     remove: () => {

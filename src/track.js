@@ -332,12 +332,14 @@ const skipReport = () => tabStore() === pageStore && Math.random() >= REPORT_SAM
 const analyticsSession = createAnalyticsSession(siteid, window, () => (mayRemember() ? localStorage : visitStore()));
 // Customer checkout code reads this ID and sends it to its own backend.
 window.analyticsSession = { getId: analyticsSession.getId };
+// On unless data-performance="false" (or data-metrics="false"): the metrics
+// ride on the pageview or a beacon and never count toward the plan's events.
 const enablePerfMetrics =
   (
-    setting("metrics") ||
     setting("performance") ||
+    setting("metrics") ||
     ""
-  ).toLowerCase() === "true";
+  ).toLowerCase() !== "false";
 // web-vitals is inlined so the tracker stays one file with one SRI hash.
 // Regenerate with: node scripts/bundle-web-vitals.js
 /* BEGIN web-vitals */

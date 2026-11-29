@@ -151,6 +151,94 @@ const followLook = (kind, host, root, look, draw) => {
   return { update, stop };
 };
 
+// How a popup comes in and goes out, and the page behind it: a widget's
+// `motion` ({ in, out, speed, shade, blur, close_outside, nudge }). Every
+// value is settled against the tables here, so nothing saved reaches the CSS
+// as it came. Kept the same in leadform, survey, notice and feedback
+// (test/siteLook.test.js); the dashboard's copy is features/widgets/motion.jsx,
+// the backend's shared/animation.js.
+const MOTION = {
+  zoom: "opacity: 0; transform: scale(.92);",
+  fade: "opacity: 0;",
+  up: "opacity: 0; transform: translateY(48px);",
+  down: "opacity: 0; transform: translateY(-48px);",
+  side: "opacity: 0; transform: translateX(64px);",
+  none: "",
+};
+// Milliseconds in, then out.
+const SPEEDS = { normal: [400, 220], quick: [240, 150], slow: [650, 360] };
+// How dark the page behind goes; unset keeps the widget's own, between the two.
+const SHADES = { light: ".2", dark: ".7" };
+const listed = (table, key) => typeof key === "string" && Object.prototype.hasOwnProperty.call(table, key);
+// `legacy`: a notice's `animation`, from before `motion`. `outside` stays null
+// when unset: each widget has its own default for a click beside it.
+const motionOf = (motion, legacy) => {
+  const m = motion && typeof motion === "object" ? motion : {};
+  const into = listed(MOTION, m.in) ? m.in : listed(MOTION, legacy) ? legacy : "zoom";
+  return {
+    in: into,
+    out: listed(MOTION, m.out) ? m.out : into,
+    speed: listed(SPEEDS, m.speed) ? m.speed : "normal",
+    shade: listed(SHADES, m.shade) ? SHADES[m.shade] : "",
+    blur: m.blur === true,
+    outside: typeof m.close_outside === "boolean" ? m.close_outside : null,
+    nudge: m.nudge === true,
+  };
+};
+// `left`: a widget on the left comes in from the left.
+const motionFrom = (name, left) => (name === "side" && left ? MOTION.side.replace("64px", "-64px") : MOTION[name]);
+// `mo` is motionOf's. `box` comes in; `shade` fades with it; `dim` is the
+// layer that darkens the page, recoloured and blurred as picked; `sheet`: on a
+// phone the box is a sheet at the bottom, so it rises from there. A visitor
+// who asks for less motion gets a short fade instead of the movement.
+const motionCss = (mo, { box, shade = "", dim = "", left = false, sheet = false }) => {
+  const [into, out] = SPEEDS[mo.speed];
+  const both = shade ? `${box}, ${shade}` : box;
+  const outs = shade ? `${box}.out, ${shade}.out` : `${box}.out`;
+  return `
+  ${mo.in === "none" ? `${both} { animation: none; }` : `${box} { animation: sg-in ${into}ms cubic-bezier(.2,.8,.2,1) backwards; }
+  ${shade ? `${shade} { animation: sg-fade-in ${Math.round(into * 0.75)}ms ease-out backwards; }` : ""}`}
+  ${mo.out === "none" ? `${outs} { animation: none; }` : `${box}.out { animation: sg-out ${out}ms ease-in forwards; }
+  ${shade ? `${shade}.out { animation: sg-fade-out ${out}ms ease-in forwards; }` : ""}`}
+  ${dim && (mo.shade || mo.blur) ? `${dim} { ${mo.shade ? `background: rgba(0,0,0,${mo.shade});` : ""}${mo.blur ? " -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);" : ""} }` : ""}
+  @keyframes sg-in { from { ${motionFrom(mo.in, left)} } }
+  @keyframes sg-out { to { ${motionFrom(mo.out, left)} } }
+  @keyframes sg-fade-in { from { opacity: 0; } }
+  @keyframes sg-fade-out { to { opacity: 0; } }
+  @keyframes sg-rise { from { transform: translateY(100%); } }
+  @keyframes sg-sink { to { transform: translateY(100%); } }
+  ${sheet ? `@media (max-width: 600px) {
+    ${mo.in === "none" ? "" : `${box} { animation-name: sg-rise; }`}
+    ${mo.out === "none" ? "" : `${box}.out { animation-name: sg-sink; }`}
+  }` : ""}
+  @media (prefers-reduced-motion: reduce) {
+    ${mo.in === "none" ? "" : `${both} { animation-name: sg-fade-in; animation-duration: 150ms; }`}
+    ${mo.out === "none" ? "" : `${outs} { animation-name: sg-fade-out; animation-duration: 150ms; }`}
+  }`;
+};
+// A floating button's one nudge (`.nudge`), `axis` the way it moves: a
+// translate, so it adds to a button's own transform rather than replacing it.
+const nudgeCss = (axis) => `
+  .nudge { animation: sg-nudge .9s ease-in-out 1; }
+  @keyframes sg-nudge { 20%, 60% { translate: ${axis}; } 40%, 80% { translate: 0 0; } }
+  @media (prefers-reduced-motion: reduce) { .nudge { animation: none; } }`;
+// Once a page load for each kind of button, four seconds after it appears,
+// and only if it's still showing: a reminder, never a nag.
+const nudged = new Set();
+const nudge = (node, kind) => {
+  if (nudged.has(kind)) return;
+  nudged.add(kind);
+  setTimeout(() => { if (node.isConnected && !node.hidden && !node.closest?.("[hidden]")) node.classList.add("nudge"); }, 4000);
+};
+// Plays the way out, then `done`. A timer rather than animationend, which
+// never comes without motion.
+const motionOut = (mo, nodes, done) => {
+  for (const node of nodes) node?.classList.add("out");
+  if (mo.out === "none") return done();
+  const less = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  setTimeout(done, less ? 160 : SPEEDS[mo.speed][1] + 10);
+};
+
 const safeUrl = (value) => (/^https?:\/\//i.test(value || "") ? value : "");
 const SYSTEM_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const fontRule = (font) => `font: 14px/1.45 ${font || SYSTEM_FONT};`;
@@ -435,7 +523,7 @@ export function renderChangelog(notice, callbacks) {
       return "";
     }
   };
-  const shade = el("div", { class: "shade", hidden: true, onclick: () => close() });
+  const shade = el("div", { class: "shade", part: "backdrop", hidden: true, onclick: () => close() });
   const list = el("ul", { class: "list" });
   const panel = el("div", { class: "panel", part: "box", role: "dialog", "aria-modal": "true", "aria-labelledby": "t", hidden: true }, [
     el("div", { class: "head" }, [
@@ -521,37 +609,25 @@ export function renderChangelog(notice, callbacks) {
 // a small card in a corner. It waits for its image (up to 3 seconds) so it
 // comes in whole, and plays its animation out again when it closes. On
 // phones a modal becomes a sheet at the bottom, which Google doesn't count
-// as an intrusive interstitial.
-const FROM = {
-  fade: "opacity: 0;",
-  zoom: "opacity: 0; transform: scale(.92);",
-  up: "opacity: 0; transform: translateY(48px);",
-  none: "",
-};
+// as an intrusive interstitial. The animation is motionCss's, shared with the
+// other popups.
 
 export function renderPopup(notice, callbacks) {
   const look = notice.look || {};
   const onAccent = color(look.text_color, "#ffffff");
   const size = ["full", "corner"].includes(notice.size) ? notice.size : "modal";
   const left = look.position === "left";
+  // `animation` is how a notice saved it before `motion`.
+  const mo = motionOf(notice.motion, notice.animation);
   const image = notice.image && callbacks.image ? callbacks.image : "";
   let layout = image ? notice.layout || "top" : "text";
-  const from = notice.animation === "side"
-    ? `opacity: 0; transform: translateX(${left ? "-" : ""}64px);`
-    : FROM[notice.animation] ?? FROM.zoom;
   const { host, root, site } = shadowHost(look, (seen, font) => {
     const accent = color(seen.color, "#111827");
     const s = surface(seen);
     const { bg, fg } = s;
     const FONT = fontRule(font);
     return `
-    .shade {
-      position: fixed; z-index: 2147483000; inset: 0; background: rgba(0,0,0,.55);
-      animation: shade-in .3s ease-out both;
-    }
-    .shade.out { animation: shade-out .22s ease-in both; }
-    @keyframes shade-in { from { opacity: 0; } }
-    @keyframes shade-out { to { opacity: 0; } }
+    .shade { position: fixed; z-index: 2147483000; inset: 0; background: rgba(0,0,0,.55); }
     .wrap {
       position: fixed; z-index: 2147483001; inset: 0; display: flex; align-items: center; justify-content: center;
       padding: 16px; box-sizing: border-box; pointer-events: none;
@@ -560,12 +636,7 @@ export function renderPopup(notice, callbacks) {
       position: relative; box-sizing: border-box; ${FONT} pointer-events: auto; display: flex; flex-direction: column;
       width: 520px; max-width: 100%; max-height: 100%; overflow: hidden auto; border-radius: 16px;
       background: ${bg}; color: ${fg}; box-shadow: 0 24px 64px rgba(0,0,0,.32);
-      animation: pop-in .4s cubic-bezier(.2,.8,.2,1) both;
     }
-    .pop.out { animation: pop-out .22s ease-in both; }
-    @keyframes pop-in { from { ${from} } }
-    @keyframes pop-out { to { ${from} } }
-    @media (prefers-reduced-motion: reduce) { .shade, .pop { animation: none !important; } }
 
     .media { display: block; flex: none; background: ${s.mute}; }
     .media img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -646,6 +717,7 @@ export function renderPopup(notice, callbacks) {
       .cover .content { min-height: 300px; }
       h2, :host(.full) h2 { font-size: 21px; }
     }
+    ${motionCss(mo, { box: ".pop", shade: ".shade", dim: size === "modal" ? ".shade" : "", left, sheet: size !== "full" })}
   `;
   });
   host.className = size;
@@ -715,10 +787,12 @@ export function renderPopup(notice, callbacks) {
   }
   pop.append(el("button", { class: "x", type: "button", "aria-label": "Close", title: "Close", text: "✕", onclick: () => close() }));
 
-  const shade = size === "corner" ? null : el("div", { class: "shade", onclick: () => close() });
+  // A click beside it closes it, unless the owner turned that off.
+  const outside = mo.outside !== false;
+  const shade = size === "corner" ? null : el("div", { class: "shade", part: "backdrop", onclick: () => { if (outside) close(); } });
   const wrap = el("div", { class: "wrap" }, [pop]);
   // A click beside the popup is a click on the shade.
-  if (shade) wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+  if (shade) wrap.addEventListener("click", (e) => { if (outside && e.target === wrap) close(); });
   wrap.style.pointerEvents = shade ? "auto" : "";
 
   const onKey = (e) => {
@@ -770,11 +844,8 @@ export function renderPopup(notice, callbacks) {
     if (state !== "open") return remove();
     state = "closing";
     callbacks.close();
-    pop.classList.add("out");
-    shade?.classList.add("out");
     if (size !== "corner") opener?.focus?.({ preventScroll: true });
-    // A timer rather than animationend, which never comes without motion.
-    setTimeout(remove, matchMedia("(prefers-reduced-motion: reduce)").matches || notice.animation === "none" ? 0 : 230);
+    motionOut(mo, [pop, shade], remove);
   }
 
   if (img) {
