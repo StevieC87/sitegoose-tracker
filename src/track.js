@@ -661,25 +661,48 @@ const randomId = () => {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
 
+// Like the tools' other notes, the queue stays on the device only for a
+// visitor the site may recognise (mayRemember); anyone else's is kept for the
+// tab (tabStore). Both are read, so a queue written under the other answer (or
+// by an older tracker, which always used the device) is still sent, and each
+// write moves it all into the one place it may be kept now.
+const leadQueueStores = () => (mayRemember() ? [localStorage, tabStore()] : [tabStore(), localStorage]);
 const readLeadQueue = () => {
-  try {
-    const queued = JSON.parse(localStorage.getItem(LEAD_QUEUE_KEY) || "[]");
-    if (!Array.isArray(queued)) return [];
-    return queued.filter((item) => item?.body && LEAD_PATHS.includes(item.path || LEAD_SUBMIT_PATH)
-      && Date.now() - Number(item.at) < LEAD_QUEUE_TTL_MS);
-  } catch {
-    return [];
+  const seen = new Set();
+  const queued = [];
+  for (const store of leadQueueStores()) {
+    try {
+      const items = JSON.parse(store.getItem(LEAD_QUEUE_KEY) || "[]");
+      if (!Array.isArray(items)) continue;
+      for (const item of items) {
+        const id = JSON.stringify(item);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        queued.push(item);
+      }
+    } catch { /* storage blocked: nothing kept there */ }
   }
+  return queued.filter((item) => item?.body && LEAD_PATHS.includes(item.path || LEAD_SUBMIT_PATH)
+    && Date.now() - Number(item.at) < LEAD_QUEUE_TTL_MS);
 };
 
 const writeLeadQueue = (queued) => {
+  const [keep, other] = leadQueueStores();
   try {
-    if (queued.length) localStorage.setItem(LEAD_QUEUE_KEY, JSON.stringify(queued.slice(-LEAD_QUEUE_MAX)));
-    else localStorage.removeItem(LEAD_QUEUE_KEY);
+    if (queued.length) keep.setItem(LEAD_QUEUE_KEY, JSON.stringify(queued.slice(-LEAD_QUEUE_MAX)));
+    else keep.removeItem(LEAD_QUEUE_KEY);
   } catch { /* storage blocked or full: nothing to keep it in, so the retry is simply not made */ }
+  try {
+    other.removeItem(LEAD_QUEUE_KEY);
+  } catch { /* optional storage */ }
 };
 
-const queueLead = (body, path = LEAD_SUBMIT_PATH) => writeLeadQueue([...readLeadQueue(), { at: Date.now(), path, body }]);
+// The visitor sent this form, so its retry may be kept for the tab even on a
+// site that otherwise keeps nothing (there the tab's store is only this page).
+const queueLead = (body, path = LEAD_SUBMIT_PATH) => {
+  keepForTab();
+  writeLeadQueue([...readLeadQueue(), { at: Date.now(), path, body }]);
+};
 
 // Tried again on the next page view, and once more as the page goes away. Only
 // a collector that is down or broken is worth retrying: a 4xx says this
@@ -2940,9 +2963,9 @@ window.analytics.identify = (userId, traits) => {
     const kept = Object.entries(traits).slice(0, 30)
       .filter(([key, value]) => key && value !== undefined && value !== null && typeof value !== "object")
       .map(([key, value]) => [String(key).slice(0, 60).toLowerCase(), String(value).slice(0, 100)]);
-    try {
-      localStorage.setItem(TRAITS_KEY, JSON.stringify(Object.fromEntries(kept)));
-    } catch { /* optional storage */ }
+    // Kept like the tools' notes: on the device only for a visitor the site
+    // may recognise, otherwise for this tab (writeStored).
+    writeStored(TRAITS_KEY, Object.fromEntries(kept));
   }
   let sent = null;
   try {
@@ -2974,6 +2997,7 @@ window.analytics.reset = () => {
   try {
     sessionStorage.removeItem(IDENTITY_KEY);
     localStorage.removeItem(TRAITS_KEY);
+    tabStore().removeItem(TRAITS_KEY);
   } catch { /* optional storage */ }
 };
 
@@ -3019,6 +3043,7 @@ function setConsent(value, choice, others) {
       localStorage.removeItem(`analytics:session:${siteid}`);
     }
     if (!value) forgetVisitMemory();
+    if (!value) forgetDeviceNotes();
     // The previous decision may have been "no consent yet".
     tabStore().removeItem(REPLAY_KEY);
   } catch { /* optional storage */ }
@@ -3609,16 +3634,29 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 let surveyCleanup = null;
 let surveyShowing = false;
 
+// The tools' own notes (closed, answered, sent, a survey's sample pick, identify
+// properties). Like visit memory, they stay on the device only for a visitor
+// the site may recognise; everyone else's are kept for this tab (tabStore), so
+// nothing lasting is stored before they agree. Read from where they're written
+// (a visitor who agreed during this visit still has the tab's notes until each
+// is written again); a lasting copy left by an older tracker is removed as it's
+// written.
 const readStored = (key) => {
   try {
-    return JSON.parse(localStorage.getItem(key) || "null");
+    const kept = mayRemember() ? localStorage.getItem(key) ?? tabStore().getItem(key) : tabStore().getItem(key);
+    return JSON.parse(kept || "null");
   } catch {
     return null;
   }
 };
 const writeStored = (key, value) => {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    if (mayRemember()) {
+      localStorage.setItem(key, JSON.stringify(value));
+    } else {
+      tabStore().setItem(key, JSON.stringify(value));
+      localStorage.removeItem(key);
+    }
   } catch { /* optional storage */ }
 };
 
@@ -3659,6 +3697,19 @@ function writeVisitMemory(key, value) {
 function forgetVisitMemory() {
   try {
     for (const key of visitMemoryKeys()) localStorage.removeItem(key);
+  } catch { /* optional storage */ }
+}
+// On a "no": what the device kept about this visitor goes too. The pending
+// leads move to the tab (the queue writes where it may keep them now). Keys are
+// spelled out because a consent call replayed from the loader can run before
+// their constants exist.
+function forgetDeviceNotes() {
+  try {
+    localStorage.removeItem(`analytics:traits:${siteid}`);
+    localStorage.removeItem(`analytics:abhide:${siteid}`);
+  } catch { /* optional storage */ }
+  try {
+    writeLeadQueue(readLeadQueue());
   } catch { /* optional storage */ }
 }
 // ---- end visit memory ----
@@ -4787,9 +4838,13 @@ function rememberExperimentHide(tests) {
   const selectors = [...new Set(tests.filter((t) => !waitsForTrigger(t))
     .flatMap((t) => t.variants.flatMap((v) => (v.changes || []).map((c) => c.selector))))];
   try {
+    // Kept for the tab unless the visitor may be remembered, like every other note.
+    // The snippet reads the tab's copy first, so only one may exist.
+    const store = mayRemember() ? localStorage : sessionStorage;
+    (store === localStorage ? sessionStorage : localStorage).removeItem(EXPERIMENTS_HIDE_KEY);
     // A site that has never run a test leaves nothing behind.
-    if (!selectors.length && !hasHideSnippet && localStorage.getItem(EXPERIMENTS_HIDE_KEY) === null) return;
-    localStorage.setItem(EXPERIMENTS_HIDE_KEY, selectors.length ? selectors.map((s) => `${s}{opacity:0!important}`).join("") : "none");
+    if (!selectors.length && !hasHideSnippet && store.getItem(EXPERIMENTS_HIDE_KEY) === null) return;
+    store.setItem(EXPERIMENTS_HIDE_KEY, selectors.length ? selectors.map((s) => `${s}{opacity:0!important}`).join("") : "none");
   } catch { /* optional storage */ }
 }
 
