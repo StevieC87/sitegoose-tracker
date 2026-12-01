@@ -74,7 +74,7 @@ const surface = (look) => {
 // background picked in the dashboard does, so the text and lines follow it and
 // no colour can leave the widget unreadable; --sg-accent; and --sg-font. Those
 // names, data-sg-widget and the ::part() names (box, title, label, field,
-// button) are a promise to every site that uses them: never rename one. A
+// button, and here thanks) are a promise to every site that uses them: never rename one. A
 // colour is read through a probe element, so any solid CSS colour works; a
 // see-through one is ignored, because the derived tints need a solid box
 // behind them. draw(look, font) runs now and again whenever the answer
@@ -351,6 +351,14 @@ const css = (color, s, mode, l, font, mo) => {
   @media (prefers-reduced-motion: reduce) { .go { animation: none; } .prog i { transition: none; } }
   .link { border: 0; background: none; color: inherit; opacity: .7; cursor: pointer; font: inherit; }
   .thanks { margin: 0 0 12px; font-weight: 600; }
+  /* Sent: the message in the middle under a tick, not a line at the top of an emptied box. */
+  .done { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; }
+  .done .thanks { margin: 0; max-width: 32em; font-size: 17px; }
+  .done .code, .done .credit { margin: 0; }
+  .done .btn { margin: 0; }
+  .done .head { align-self: stretch; }
+  .tick { position: relative; flex: none; width: 44px; height: 44px; border-radius: 50%; background: ${color}; }
+  .tick::after { content: ""; position: absolute; left: 16px; top: 10px; width: 9px; height: 18px; border: solid #fff; border-width: 0 3px 3px 0; transform: rotate(45deg); }
   .credit { margin: 10px 0 0; font-size: 12px; font-weight: 400; opacity: 0.7; }
   .credit a { color: inherit; text-decoration: none; }
   .credit a:hover { text-decoration: underline; }
@@ -1365,7 +1373,7 @@ export function renderLeadForm(form, mount, callbacks) {
       return;
     }
     const said = typeof ending.thanks === "string" && ending.thanks ? ending.thanks : texts.thanks;
-    const done = [el("p", { class: "thanks", role: "status", text: said })];
+    const done = [el("span", { class: "tick", "aria-hidden": "true" }), el("p", { class: "thanks", part: "thanks", role: "status", text: said })];
     // A discount code for signing up, if the reply carried one. It is only
     // ever in the reply, so there is nothing to show before a submission.
     const code = typeof ending.coupon === "string" ? ending.coupon.trim().slice(0, 40) : "";
@@ -1385,6 +1393,9 @@ export function renderLeadForm(form, mount, callbacks) {
       done.push(el("a", { class: "btn", part: "button", href: form.download_url, target: "_blank", rel: "noopener", text: DEFAULTS.download }));
     }
     if (callbacks.branded) done.push(credit());
+    // A form in the page keeps its height, so the page under it doesn't jump up.
+    if (mount) main.style.minHeight = `${main.offsetHeight}px`;
+    main.classList.add("done");
     main.replaceChildren(...done);
     // Popups close by themselves unless there's a download to click or a code
     // to copy.
