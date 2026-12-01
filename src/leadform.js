@@ -10,7 +10,11 @@
 // and branded, whether the thank-you says "Powered by SiteGoose". renderLauncher
 // draws the floating button that opens a "button" popup.
 
-const DEFAULTS = { button: "Subscribe", thanks: "Thanks! You're on the list.", next: "Next", back: "Back", close: "Close", download: "Download", copy: "Copy", copied: "Copied ✓" };
+// What an "Other" choice is called when the field doesn't say (other_label).
+const DEFAULTS = { other: "Other", button: "Subscribe", thanks: "Thanks! You're on the list.", next: "Next", back: "Back", close: "Close", download: "Download", copy: "Copy", copied: "Copied ✓" };
+// The value of an "Other" choice's own input. Never sent: what is typed
+// in its box is sent instead (valueOf).
+const OTHER = "\u0000other";
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 // The colours the box is drawn in. The owner can pick its background; the
@@ -291,6 +295,8 @@ const css = (color, s, mode, l, font, mo) => {
   .group { display: flex; flex-direction: column; gap: 6px; }
   .group[aria-invalid=true] { border: 0; }
   .group[aria-invalid=true] .check span { color: #dc2626; }
+  .own { margin-top: 6px; }
+  .own[hidden] { display: none; }
   .range { display: flex; align-items: center; gap: 10px; }
   .range input { padding: 0; }
   .out { flex: none; min-width: 3.5em; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -844,6 +850,20 @@ export function renderLeadForm(form, mount, callbacks) {
   const picks = new Map();
   // Worked-out fields: the element each one's figure is written into.
   const sums = new Map();
+  // A choice field with `other`: the box its "Other" opens. What is typed
+  // there is the answer, in place of the Other option itself (OTHER, never sent).
+  const owns = new Map();
+  const ownBox = (f) => {
+    const box = el("input", { type: "text", class: "own", part: "field", maxlength: "200", hidden: "", autocomplete: "off", "aria-label": `${f.label}: ${f.other_label || DEFAULTS.other}` });
+    owns.set(f.id, box);
+    return box;
+  };
+  const showOwn = (f, on) => {
+    const box = owns.get(f.id);
+    if (!box || box.hidden === !on) return;
+    box.hidden = !on;
+    if (on) box.focus({ preventScroll: true });
+  };
   // Each field's caption, so its star can follow what is required right now.
   const caps = new Map();
   // A form that asks one thing (a newsletter's email) shows no star: there is
@@ -865,10 +885,17 @@ export function renderLeadForm(form, mount, callbacks) {
       control = el("select", { name: f.id, part: "field", required: f.required }, [
         el("option", { value: "", text: "—" }),
         ...(f.options || []).map((o) => el("option", { value: o, text: o })),
+        ...(f.other ? [el("option", { value: OTHER, text: f.other_label || DEFAULTS.other })] : []),
       ]);
+      if (f.other) {
+        const select = control;
+        select.addEventListener("change", () => showOwn(f, select.value === OTHER));
+        wrap = el("div", { class: "field" }, [select, ownBox(f)]);
+      }
     } else if (f.type === "checkbox") control = el("input", { type: "checkbox", name: f.id });
     else if (GROUP_TYPES.includes(f.type)) {
-      const inputs = (f.options || []).map((o) => el("input", { type: f.type === "radio" ? "radio" : "checkbox", name: f.id, value: o }));
+      const names = [...(f.options || []), ...(f.other ? [f.other_label || DEFAULTS.other] : [])];
+      const inputs = names.map((o, k) => el("input", { type: f.type === "radio" ? "radio" : "checkbox", name: f.id, value: k < (f.options || []).length ? o : OTHER }));
       picks.set(f.id, inputs);
       const seg = f.control === "segmented";
       // A field drawn as buttons keeps them; every other choice follows the
@@ -877,7 +904,7 @@ export function renderLeadForm(form, mount, callbacks) {
       const labels = inputs.map((input, k) => el("label", { class: "check", part: "label" }, [
         input,
         ...(cards ? [el("span", { class: "key", "aria-hidden": "true", text: letterOf(k) })] : []),
-        el("span", { text: f.options[k] }),
+        el("span", { text: names[k] }),
       ]));
       // Shown as buttons or cards: the radio marks are hidden, so each option
       // paints itself. A :has() rule would do it in CSS; this works in older
@@ -890,10 +917,18 @@ export function renderLeadForm(form, mount, callbacks) {
       // pick a radio and fire a click, but one with no pointer behind it
       // (detail 0): someone moving through the options with the keyboard is
       // still choosing, and must not be thrown onto the next question.
+      // Not "Other": its box is still to be typed in.
       if (f.type === "radio") {
-        for (const label of labels) label.addEventListener("click", (e) => { if (e.detail > 0) pickedOne(f); });
+        labels.forEach((label, k) => {
+          if (inputs[k].value !== OTHER) label.addEventListener("click", (e) => { if (e.detail > 0) pickedOne(f); });
+        });
       }
       control = el("div", { class: seg ? "group seg" : cards ? "group cards" : "group", role: f.type === "radio" ? "radiogroup" : "group", "aria-label": f.label }, labels);
+      if (f.other) {
+        const own = inputs[inputs.length - 1];
+        for (const input of inputs) input.addEventListener("change", () => showOwn(f, own.checked));
+        wrap = el("div", { class: "field" }, [control, ownBox(f)]);
+      }
     } else if (f.type === "number" && (f.control === "slider" || f.control === "stepper")) {
       // Presentation only: underneath it is the same number input, so the value
       // read, checked and posted is exactly what the plain box would send.
@@ -970,12 +1005,15 @@ export function renderLeadForm(form, mount, callbacks) {
   if (shield) shield.watchTrap(honeypot);
   const robotBox = shield?.mode === "checkbox" ? shield.box() : null;
 
+  // "Other" reads as what was typed in its box; picked with nothing typed,
+  // it is no answer at all.
+  const typed = (f, value) => (value === OTHER ? owns.get(f.id).value.trim() : value);
   const valueOf = (f) => {
     if (f.compute) return "";
-    if (f.type === "multi") return picks.get(f.id).filter((i) => i.checked).map((i) => i.value);
-    if (f.type === "radio") return picks.get(f.id).find((i) => i.checked)?.value || "";
+    if (f.type === "multi") return picks.get(f.id).filter((i) => i.checked).map((i) => typed(f, i.value)).filter(Boolean);
+    if (f.type === "radio") return typed(f, picks.get(f.id).find((i) => i.checked)?.value || "");
     const control = controls.get(f.id);
-    return f.type === "checkbox" ? control.checked : control.value.trim();
+    return f.type === "checkbox" ? control.checked : typed(f, control.value.trim());
   };
   // A group is marked as a whole but focused on its first option.
   const focusOf = (f) => (picks.has(f.id) ? picks.get(f.id)[0] : controls.get(f.id));
@@ -1178,6 +1216,7 @@ export function renderLeadForm(form, mount, callbacks) {
     // figures are settled again.
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
+    if (input.value === OTHER) return;
     input.focus();
     if (f.type === "radio") pickedOne(f);
   });

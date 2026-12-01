@@ -18,6 +18,7 @@ const DEFAULT_TEXTS = {
   no: "No",
   npsLow: "Not likely",
   npsHigh: "Very likely",
+  other: "Other",
 };
 
 // The colours the box is drawn in. The owner can pick its background; the
@@ -285,11 +286,13 @@ const css = (color, s, position, font, mo) => `
   .scale { display: flex; flex-wrap: wrap; gap: 6px; }
   .scale .opt { justify-content: center; min-width: 32px; padding: 8px 0; flex: 1 0 32px; }
   .ends { display: flex; justify-content: space-between; margin-top: 6px; font-size: 12px; opacity: .7; }
-  textarea {
+  textarea, .own {
     box-sizing: border-box; width: 100%; min-height: 80px; padding: 9px 12px; border-radius: 8px; resize: vertical;
     border: 1px solid ${s.fieldLine}; background: none; color: inherit; font: inherit;
   }
-  textarea:focus { outline: none; border-color: ${color}; }
+  .own { min-height: 0; }
+  .own[hidden] { display: none; }
+  textarea:focus, .own:focus { outline: none; border-color: ${color}; }
   .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; }
   .dots { display: flex; gap: 4px; }
   .dot { width: 6px; height: 6px; border-radius: 50%; background: ${s.fieldLine}; }
@@ -473,27 +476,60 @@ export function renderSurvey(survey, callbacks, mount = null) {
     let body;
     if (q.type === "choice" || q.type === "multi" || q.type === "yesno") {
       const options = q.type === "yesno" ? [["yes", texts.yes], ["no", texts.no]] : (q.options || []).map((o) => [o, o]);
-      body = el("div", { class: "opts", role: q.type === "multi" ? "group" : "radiogroup", "aria-labelledby": "q" });
-      for (const [optionValue, label] of options) {
+      // "Other" opens a box: what is typed there is the answer (the collector
+      // takes one answer that isn't an option on a question with `other`).
+      const own = q.other && q.type !== "yesno";
+      const ownBox = own ? el("input", { class: "own", part: "field", type: "text", maxlength: "200", hidden: "", "aria-label": texts.other, placeholder: texts.placeholder }) : null;
+      let picked = q.type === "multi" ? [] : null;
+      let ownOn = false;
+      // Picking Other with nothing typed yet is no answer, so Send waits for it.
+      const update = () => {
+        const typed = ownOn ? ownBox.value.trim() : "";
+        if (q.type === "multi") setValue(ownOn && !typed ? [] : [...picked, ...(typed ? [typed] : [])]);
+        else setValue(ownOn ? typed || null : picked);
+      };
+      const opts = el("div", { class: "opts", role: q.type === "multi" ? "group" : "radiogroup", "aria-labelledby": "q" });
+      const press = (option, on) => {
+        option.classList.toggle("on", on);
+        option.setAttribute("aria-pressed", String(on));
+      };
+      const addOption = (label, onClick) => {
         const option = el("button", { class: "opt", part: "field", type: "button", "aria-pressed": "false", text: label });
-        option.addEventListener("click", () => {
+        option.addEventListener("click", () => onClick(option));
+        opts.append(option);
+      };
+      for (const [optionValue, label] of options) {
+        addOption(label, (option) => {
           if (q.type === "multi") {
-            const next = value.includes(optionValue) ? value.filter((v) => v !== optionValue) : [...value, optionValue];
-            option.classList.toggle("on", next.includes(optionValue));
-            option.setAttribute("aria-pressed", String(next.includes(optionValue)));
-            setValue(next);
+            picked = picked.includes(optionValue) ? picked.filter((v) => v !== optionValue) : [...picked, optionValue];
+            press(option, picked.includes(optionValue));
           } else {
-            for (const other of body.children) {
-              other.classList.remove("on");
-              other.setAttribute("aria-pressed", "false");
-            }
-            option.classList.add("on");
-            option.setAttribute("aria-pressed", "true");
-            setValue(optionValue);
+            for (const other of opts.children) press(other, false);
+            press(option, true);
+            picked = optionValue;
+            ownOn = false;
+            if (ownBox) ownBox.hidden = true;
           }
+          update();
         });
-        body.append(option);
       }
+      if (own) {
+        addOption(texts.other, (option) => {
+          ownOn = q.type === "multi" ? !ownOn : true;
+          if (q.type !== "multi") {
+            for (const other of opts.children) press(other, false);
+            picked = null;
+          }
+          press(option, ownOn);
+          ownBox.hidden = !ownOn;
+          if (ownOn) ownBox.focus({ preventScroll: true });
+          update();
+        });
+        ownBox.addEventListener("input", update);
+        // Enter in the box sends, as the button would.
+        ownBox.addEventListener("keydown", (e) => { if (e.key === "Enter") send.click(); });
+      }
+      body = own ? el("div", { class: "opts" }, [opts, ownBox]) : opts;
     } else if (q.type === "rating" || q.type === "nps") {
       const from = q.type === "nps" ? 0 : 1;
       const to = q.type === "nps" ? 10 : q.scale === 10 ? 10 : 5;
