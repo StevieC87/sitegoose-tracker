@@ -67,6 +67,9 @@ let lastTrackedPath = "";
 // route change during that wait is neither dropped nor tracked twice.
 // lastTrackedPath follows once the pageview is sent.
 let trackingPath = "";
+// Whether the page before this one in the tab was on this site, so the
+// browser's Back button stays on it (see watchTrigger's exit intent).
+let backStaysOnSite = false;
 
 // document.currentScript is set for defer scripts. The querySelector fallback
 // covers any edge case (e.g. script injected dynamically).
@@ -3942,6 +3945,9 @@ function showHelpful(survey, path) {
   };
 }
 
+// How far from the window's left edge the browser's Back/Forward buttons sit.
+const BACK_BUTTON_ZONE_PX = 200;
+
 // Calls show once the trigger fires (seconds on the page, scroll depth, the
 // mouse leaving the page, or a named event); returns a function that stops watching.
 function watchTrigger(trigger = { type: "delay", value: 5 }, show) {
@@ -3974,7 +3980,11 @@ function watchTrigger(trigger = { type: "delay", value: 5 }, show) {
   }
   if (trigger.type === "exit" && !touch) {
     const onLeave = (e) => {
-      if (!e.relatedTarget && e.clientY <= 0) show();
+      if (e.relatedTarget || e.clientY > 0) return;
+      // Heading for the Back button (top left) when Back only returns to
+      // another page of this site is not leaving it.
+      if (backStaysOnSite && e.clientX < BACK_BUTTON_ZONE_PX) return;
+      show();
     };
     document.addEventListener("mouseout", onLeave);
     return () => document.removeEventListener("mouseout", onLeave);
@@ -6201,6 +6211,11 @@ async function track() {
 
   if (url === trackingPath) {
     return;
+  }
+  try {
+    backStaysOnSite = Boolean(ref) && new URL(ref).host === location.host;
+  } catch {
+    backStaysOnSite = false;
   }
   trackingPath = url;
   // A/B tests first, before anything waits, so changed elements show as soon as possible.

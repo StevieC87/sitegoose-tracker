@@ -458,5 +458,10 @@
     "version": "1.0.103",
     "integrity": "sha384-5LyvRVFVGlDg6wUyli7Xn4HBStphG8qaFaKnvqEZmy7y4yJRV+qODnKA534pGTzx",
     "released_at": "2026-12-01T14:26:17.908Z"
+  },
+  {
+    "version": "1.0.104",
+    "integrity": "sha384-z5Fk7dBjPhnH+efvSw9MlqzMDH2uLUn24CBROgmYXThceQOeCEa9wxv8pAzwUmiJ",
+    "released_at": "2026-12-02T10:12:06.859Z"
   }
 ]
