@@ -2327,7 +2327,10 @@ function recordHeatmapClick(e) {
 // (Ctrl/Cmd+C or X), the right-click menu, a copy button, or other (the
 // browser's own menu). Text copied out of fields (what the visitor typed) is
 // never sent, and a copy button sends only its own label and the length:
-// it may hand out keys or codes. Sent with the heatmap clicks; the collector
+// it may hand out keys or codes. A snippet is masked like an error message
+// too (tokens, key-shaped words), and none is sent for code or for a single
+// word that looks like a key, code or password: only its length and kind.
+// Sent with the heatmap clicks; the collector
 // keeps them unless the site turned copy tracking off, and drops snippets on
 // strict-masking sites. With attribution on, a long enough copy of page text
 // (never code) gets a "Read more at <link>" line, the link tagged
@@ -2353,6 +2356,14 @@ function pushCopy(event) {
   if (copyPageEvents >= COPY_PAGE_LIMIT || navigator.webdriver) return;
   copyPageEvents++;
   copyEvents.push({ ...event, at: performance.now() });
+}
+// Provider key prefixes, and any word of 8+ characters mixing letters and digits.
+const COPY_SECRET = /\b(?:(?:sk|pk|rk|ghp|gho|ghu|ghs|github_pat|glpat|xox[abpr]|AKIA|ASIA)[\w-]{8,}|(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{8,})\b/g;
+function copySnippet(text, el, kind) {
+  const word = text.trim();
+  if (autoHidden(el) || kind === "code" ||
+      (!/\s/.test(word) && word.length >= 10 && /[A-Za-z]/.test(word) && /[\d_!#$%^&*+=~|]/.test(word))) return "";
+  return autoText(errorMessage(word.slice(0, 400)).replace(COPY_SECRET, "•••"));
 }
 function copiedByButton(chars) {
   if (Date.now() - copyClick.at > COPY_KEYS_MS) return;
@@ -2464,7 +2475,7 @@ document.addEventListener("copy", (e) => {
   const now = Date.now();
   const how = now - copyKeysAt < COPY_KEYS_MS ? "keys" : now - copyMenuAt < COPY_MENU_MS ? "menu" : "other";
   const kind = COPY_KINDS.find(([selector]) => el.closest(selector))?.[1] || "text";
-  const snippet = autoHidden(el) ? "" : autoText(text);
+  const snippet = copySnippet(text, el, kind);
   if (protectMode() === "page" || (protectMode() && el.closest(PROTECT_AREA))) {
     e.preventDefault();
     pushCopy({ h: "blocked", k: kind, n: text.length, x: snippet });
@@ -3777,10 +3788,10 @@ async function loadSiteConfig() {
       screen: { width: window.screen.width, height: window.screen.height },
     }),
   }).then(async (response) => {
-    if (!response.ok) return { surveys: [], cooldownDays: 0, banner: null, consentRegions: null, leadforms: [], notices: [], experiments: [], country: "", capture_all: false, feedback: null, feedbacks: [], clicks: [], widgets: [], testimonials: [], shield: null, intent: null, errors: true, visitor: {}, trackedPages: null, branded: false };
-    // errors: an older collector leaves it out, which must not read as "off".
-    const { surveys = [], cooldownDays = 0, banner = null, consentRegions = null, leadforms = [], notices = [], experiments = [], country = "", capture_all = false, feedback = null, feedbacks = [], clicks = [], widgets = [], testimonials = [], shield = null, intent = null, errors = true, visitor = {}, trackedPages: pagesToTrack = null, branded = false } = await response.json();
-    const config = { at: Date.now(), surveys, cooldownDays, banner, consentRegions, leadforms, notices, experiments, country, capture_all, feedback, feedbacks, clicks, widgets, testimonials, shield, intent, errors, visitor, trackedPages: pagesToTrack, branded: branded === true };
+    if (!response.ok) return { surveys: [], cooldownDays: 0, banner: null, consentRegions: null, leadforms: [], notices: [], experiments: [], country: "", capture_all: false, feedback: null, feedbacks: [], clicks: [], widgets: [], testimonials: [], shield: null, intent: null, errors: true, share: true, visitor: {}, trackedPages: null, branded: false };
+    // errors, share: an older collector leaves them out, which must not read as "off".
+    const { surveys = [], cooldownDays = 0, banner = null, consentRegions = null, leadforms = [], notices = [], experiments = [], country = "", capture_all = false, feedback = null, feedbacks = [], clicks = [], widgets = [], testimonials = [], shield = null, intent = null, errors = true, share = true, visitor = {}, trackedPages: pagesToTrack = null, branded = false } = await response.json();
+    const config = { at: Date.now(), surveys, cooldownDays, banner, consentRegions, leadforms, notices, experiments, country, capture_all, feedback, feedbacks, clicks, widgets, testimonials, shield, intent, errors, share: share !== false, visitor, trackedPages: pagesToTrack, branded: branded === true };
     visitorCountry = country || "";
     trackedPages = pagesToTrack;
     siteIntent = intent;
@@ -6639,6 +6650,9 @@ function botFlags() {
 // appear later (a shop loading products as you scroll, or a page change in a
 // single-page site) are picked up by the observer at the bottom.
 //
+// The site can switch them all off without removing the markup (the config's
+// `share`).
+//
 // The share itself is sent as a "share" event, labelled with the platform and
 // identified by what was shared, so a share nobody follows is still counted.
 // The address people get carries campaign tags, so the visits it does bring
@@ -6697,6 +6711,9 @@ async function renderShareButtonsOnPage() {
   if (present.length) watchShareButtons();
   const marked = present.filter((node) => !shareRendered.has(node));
   if (!marked.length) return;
+  // Switched off in the dashboard: the site's markup stays, and nothing is
+  // drawn or downloaded. A config that can't be had leaves them on.
+  if ((await loadSiteConfig().catch(() => null))?.share === false) return;
   shareModule ||= loadModule("share.js").catch((error) => {
     shareModule = null;
     throw error;
