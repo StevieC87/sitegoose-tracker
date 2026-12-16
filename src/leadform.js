@@ -74,7 +74,7 @@ const surface = (look) => {
 // background picked in the dashboard does, so the text and lines follow it and
 // no colour can leave the widget unreadable; --sg-accent; and --sg-font. Those
 // names, data-sg-widget and the ::part() names (box, title, label, field,
-// button, and here thanks) are a promise to every site that uses them: never rename one. A
+// button) are a promise to every site that uses them: never rename one. A
 // colour is read through a probe element, so any solid CSS colour works; a
 // see-through one is ignored, because the derived tints need a solid box
 // behind them. draw(look, font) runs now and again whenever the answer
@@ -248,6 +248,10 @@ const motionOut = (mo, nodes, done) => {
   setTimeout(done, less ? 160 : SPEEDS[mo.speed][1] + 10);
 };
 
+// The cookie banner's height on the right of the screen, where the corner
+// form and its button sit (banner.js keepRoom).
+const BANNER_ROOM = "var(--analytics-banner-right, 0px)";
+
 // `l` is the look as lookOf settled it, so every value here comes out of LOOKS;
 // `font` is the system stack or the site's own, already cleaned; `mo` is
 // look.motion as motionOf settled it.
@@ -262,7 +266,7 @@ const css = (color, s, mode, l, font, mo) => {
   .wrap {
     box-sizing: border-box; font: 15px/1.4 ${font};
     ${mode === "center" ? "position: fixed; z-index: 2147483000; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0,0,0,.35);" : ""}
-    ${mode === "corner" ? "position: fixed; z-index: 2147483000; right: 16px; bottom: 16px; left: 16px; display: flex; justify-content: flex-end; pointer-events: none;" : ""}
+    ${mode === "corner" ? `position: fixed; z-index: 2147483000; right: 16px; bottom: calc(16px + ${BANNER_ROOM}); left: 16px; display: flex; justify-content: flex-end; pointer-events: none;` : ""}
     ${mode === "full" ? `position: fixed; z-index: 2147483000; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px 16px; overflow: auto; background: ${s.bg};` : ""}
   }
   .box {
@@ -372,7 +376,7 @@ const css = (color, s, mode, l, font, mo) => {
     font: 600 12px/1.5 inherit; letter-spacing: 0; cursor: pointer;
   }
   .copy:focus-visible { outline: 2px solid ${color}; outline-offset: 2px; }
-  .box.pic { padding: 0; overflow: hidden auto; max-height: calc(100vh - 32px); }
+  .box.pic { padding: 0; overflow: hidden auto; max-height: calc(100vh - 32px${mode === "corner" ? ` - ${BANNER_ROOM}` : ""}); }
   .box.pic .main { padding: 20px; }
   .media { background: ${s.mute}; }
   .media img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -1373,6 +1377,7 @@ export function renderLeadForm(form, mount, callbacks) {
       return;
     }
     const said = typeof ending.thanks === "string" && ending.thanks ? ending.thanks : texts.thanks;
+    // ::part(thanks) is a promise to sites too, like the shared part names above.
     const done = [el("span", { class: "tick", "aria-hidden": "true" }), el("p", { class: "thanks", part: "thanks", role: "status", text: said })];
     // A discount code for signing up, if the reply carried one. It is only
     // ever in the reply, so there is nothing to show before a submission.
@@ -1426,7 +1431,7 @@ export function renderLauncher(form, onOpen) {
     :host { all: initial; }
     [hidden] { display: none !important; }
     button {
-      position: fixed; z-index: 2147482999; right: 16px; bottom: 16px; border: 0; border-radius: 999px;
+      position: fixed; z-index: 2147482999; right: 16px; bottom: calc(16px + ${BANNER_ROOM}); border: 0; border-radius: 999px;
       padding: 12px 18px; cursor: pointer; font: 600 15px/1.2 ${font || SYSTEM_FONT};
       background: ${color}; color: #fff; box-shadow: 0 6px 20px rgba(0,0,0,.2); max-width: calc(100vw - 32px);
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

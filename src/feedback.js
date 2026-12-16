@@ -260,6 +260,8 @@ const motionOut = (mo, nodes, done) => {
 };
 
 const SYSTEM_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+// The cookie banner's height on this side of the screen (banner.js keepRoom).
+const bannerRoom = (left) => `var(--analytics-banner-${left ? "left" : "right"}, 0px)`;
 
 // `mo`: settings.motion as motionOf settled it. A panel drawn again in place
 // (an error, the thank-you) is `.still`: only opening it plays the way in.
@@ -269,7 +271,7 @@ const css = (color, s, left, font, mo) => `
   [hidden] { display: none !important; }
   .root { font: 14px/1.4 ${font || SYSTEM_FONT}; color: ${s.fg}; }
   .dock {
-    position: fixed; z-index: 2147482999; bottom: 96px; ${left ? "left: 0; align-items: flex-start;" : "right: 0; align-items: flex-end;"}
+    position: fixed; z-index: 2147482999; bottom: calc(96px + ${bannerRoom(left)}); ${left ? "left: 0; align-items: flex-start;" : "right: 0; align-items: flex-end;"}
     display: flex; flex-direction: column; gap: 4px;
   }
   .launch {
@@ -285,7 +287,7 @@ const css = (color, s, left, font, mo) => `
   }
   .hide:hover, .hide:focus-visible { opacity: 1; }
   .panel {
-    position: fixed; z-index: 2147483000; bottom: 16px; ${left ? "left: 16px;" : "right: 16px;"}
+    position: fixed; z-index: 2147483000; bottom: calc(16px + ${bannerRoom(left)}); ${left ? "left: 16px;" : "right: 16px;"}
     width: calc(100vw - 32px); max-width: 360px; padding: 16px; border-radius: 12px;
     background: ${s.bg}; border: 1px solid ${s.line};
     box-shadow: 0 10px 30px rgba(0,0,0,.2); display: flex; flex-direction: column; gap: 12px;
@@ -614,8 +616,9 @@ const testimonialCss = (color, s, position, font, mo) => `
   .root { font: 14px/1.4 ${font || SYSTEM_FONT}; color: ${s.fg}; }
   .shade { position: fixed; z-index: 2147482999; inset: 0; background: rgba(0,0,0,.4); }
   .panel {
-    position: fixed; z-index: 2147483000; width: calc(100vw - 32px); max-width: 380px; max-height: calc(100vh - 32px); overflow: auto;
-    ${position === "center" ? "inset: 0; height: fit-content; margin: auto;" : `bottom: 16px; ${position === "left" ? "left: 16px;" : "right: 16px;"}`}
+    position: fixed; z-index: 2147483000; width: calc(100vw - 32px); max-width: 380px; overflow: auto;
+    ${position === "center" ? "max-height: calc(100vh - 32px); inset: 0; height: fit-content; margin: auto;"
+    : `max-height: calc(100vh - 32px - ${bannerRoom(position === "left")}); bottom: calc(16px + ${bannerRoom(position === "left")}); ${position === "left" ? "left: 16px;" : "right: 16px;"}`}
     padding: 16px; border-radius: 12px; background: ${s.bg}; border: 1px solid ${s.line};
     box-shadow: 0 10px 30px rgba(0,0,0,.2); display: flex; flex-direction: column; gap: 12px;
   }

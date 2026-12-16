@@ -951,9 +951,12 @@ const resourceSnapshot = () => {
     script_url: [], script_invoker: [], script_duration: [],
   };
   try {
+    // Leaves out every send of ours (replays, snapshots, survey config…), not
+    // just /collect: they go out after the page loads, and would take the
+    // slowest-file slots from the page's own files.
     const collector = cleanUrl(COLLECT_URL);
     const all = performance.getEntriesByType("resource")
-      .filter((r) => { const u = cleanUrl(r.name); return u && u !== collector; });
+      .filter((r) => { const u = cleanUrl(r.name); return u && u !== collector && !u.includes("/collectanalytics/"); });
     const blocking = all.filter((r) => r.renderBlockingStatus === "blocking");
     const slowest = [...all].sort((a, b) => b.duration - a.duration).slice(0, 15);
     for (const r of [...new Set([...blocking, ...slowest])].slice(0, 25)) {
@@ -1533,6 +1536,25 @@ function backgroundOf(el) {
 const sampleNotes = new WeakMap();
 const hex = (color) => `#${color.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
 
+// Text that is part of a logo, which WCAG 1.4.3 exempts from contrast: the
+// element or one of its three nearest parents is named as a logo (or is
+// Bootstrap's .navbar-brand or WordPress's .site-title) and holds a short
+// text. "logo" has to be a word of the name, so logout-btn and catalogo-item
+// don't count. Identical in browser_worker/src/checks/axeScan.js (its
+// test/axeScanLogo.test.js holds the two together).
+function isLogo(el) {
+  const word = /(^|[-_]|brand|site|main|header|footer|nav)logo(s|type)?($|[-_])/;
+  const named = (name) => word.test(name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase());
+  for (let node = el, up = 0; node && up <= 3; node = node.parentElement, up++) {
+    if (/^(BODY|HTML)$/i.test(node.tagName)) return false;
+    const names = [...(node.getAttribute("class") || "").split(/\s+/), node.id || ""].filter(Boolean);
+    if (names.some((name) => named(name) || name === "navbar-brand" || name === "site-title")) {
+      return (node.textContent || "").trim().length <= 40;
+    }
+  }
+  return false;
+}
+
 const A11Y_CHECKS = {
   // Images without alt text (decorative images should have alt="").
   img_alt: () => [...document.querySelectorAll("img:not([alt])")]
@@ -1580,8 +1602,8 @@ const A11Y_CHECKS = {
     const max = content.match(/maximum-scale\s*=\s*([\d.]+)/i);
     return /user-scalable\s*=\s*(no|0)/i.test(content) || (max && Number(max[1]) < 2) ? [meta] : [];
   },
-  // Text below WCAG AA contrast (4.5:1, or 3:1 for large text). Checks at
-  // most 400 elements that hold text directly.
+  // Text below WCAG AA contrast (4.5:1, or 3:1 for large text), logos
+  // left out. Checks at most 400 elements that hold text directly.
   contrast: () => {
     const bad = [];
     let checked = 0;
@@ -1591,7 +1613,7 @@ const A11Y_CHECKS = {
       const el = node.parentElement;
       if (!el || done.has(el) || !node.textContent.trim() || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(el.tagName)) continue;
       done.add(el);
-      if (isHidden(el)) continue;
+      if (isHidden(el) || isLogo(el)) continue;
       checked++;
       const style = getComputedStyle(el);
       const fg = parseColor(style.color);

@@ -261,7 +261,7 @@ const css = (color, s, position, font, mo) => `
     box-sizing: border-box;
     ${position === "inline" ? "margin: 24px 0;"
     : position === "center" ? "position: fixed; z-index: 2147483000; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.35);"
-      : "position: fixed; z-index: 2147483000; right: 16px; bottom: 16px; left: 16px; display: flex; justify-content: flex-end; pointer-events: none;"}
+      : "position: fixed; z-index: 2147483000; right: 16px; bottom: calc(16px + var(--analytics-banner-right, 0px)); left: 16px; display: flex; justify-content: flex-end; pointer-events: none;"}
     font: 15px/1.4 ${font || SYSTEM_FONT};
   }
   .box {

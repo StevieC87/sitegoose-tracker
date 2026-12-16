@@ -20,7 +20,7 @@ const css = (b) => `
   :host { all: initial; }
   [hidden] { display: none !important; }
   .cb {
-    position: fixed; z-index: 2147483000; box-sizing: border-box; display: flex; flex-wrap: wrap;
+    position: fixed; z-index: 2147482998; box-sizing: border-box; display: flex; flex-wrap: wrap;
     align-items: center; gap: 12px 16px; padding: 14px 16px;
     background: ${color(b.background, "#ffffff")}; color: ${color(b.color, "#111827")};
     font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -97,11 +97,48 @@ function styleBanner(root, text) {
   }
 }
 
+// The bottom corner widgets (feedback, survey, lead form, "What's new") add
+// these to their `bottom`, so they sit above the banner, not under it: how
+// much of the screen's bottom the banner covers on that half. A bar covers
+// both halves; a corner box on a wide screen only the left. The banner sits
+// just below those widgets (z-index), so a form or popup the visitor opened
+// is never under it. Keep in step with frontend cookieBannerCode.js.
+const ROOM = ["--analytics-banner-left", "--analytics-banner-right"];
+let stopRoom = null;
+function keepRoom(host, box) {
+  const style = document.documentElement.style;
+  let last = "";
+  const measure = () => {
+    if (!host.isConnected) return stop();
+    const rect = box.getBoundingClientRect();
+    const covered = Math.max(0, Math.ceil(window.innerHeight - rect.top));
+    const middle = window.innerWidth / 2;
+    const sides = [rect.left < middle ? covered : 0, rect.right > middle ? covered : 0];
+    // Only on a change: the widgets watch <html>'s style attribute (followLook).
+    if (sides.join() === last) return;
+    last = sides.join();
+    sides.forEach((px, i) => style.setProperty(ROOM[i], `${px}px`));
+  };
+  const watch = new ResizeObserver(measure);
+  function stop() {
+    watch.disconnect();
+    window.removeEventListener("resize", measure);
+    for (const name of ROOM) style.removeProperty(name);
+    if (stopRoom === stop) stopRoom = null;
+  }
+  watch.observe(box);
+  window.addEventListener("resize", measure);
+  measure();
+  return stop;
+}
+
 // answer({ analytics, functional, marketing }) is called once, when the
 // visitor decides. current: the answer so far, when reopened from a
 // "Cookie settings" link (opens straight on the switches), with the device's
 // consent ID so the visitor can quote it.
 export function renderBanner(b, answer, current = null, consentId = "") {
+  // A reopened banner replaces the last one, and with it the room it kept.
+  stopRoom?.();
   document.getElementById("analytics-consent-banner")?.remove();
   const offered = OPTIONAL.filter((name) => Array.isArray(b.categories) && b.categories.includes(name));
   const host = document.createElement("div");
@@ -202,6 +239,7 @@ export function renderBanner(b, answer, current = null, consentId = "") {
     const choice = event.target.closest("button")?.getAttribute("data-cb");
     if (!choice) return;
     if (choice === "customize") return openSwitches();
+    stopRoom?.();
     host.remove();
     if (choice !== "save") return answer(all(choice === "accept"));
     // Categories the site doesn't list are declined.
@@ -210,4 +248,5 @@ export function renderBanner(b, answer, current = null, consentId = "") {
     answer(picked);
   });
   document.body.append(host);
+  stopRoom = keepRoom(host, box);
 }

@@ -463,7 +463,7 @@ export function renderChangelog(notice, callbacks) {
     const FONT = fontRule(font);
     return `
     .launch {
-      position: fixed; z-index: 2147482000; bottom: calc(16px + var(${BOTTOM_VAR}, 0px)); ${left ? "left" : "right"}: 16px;
+      position: fixed; z-index: 2147482000; bottom: calc(16px + var(${BOTTOM_VAR}, 0px) + var(--analytics-banner-${left ? "left" : "right"}, 0px)); ${left ? "left" : "right"}: 16px;
       box-sizing: border-box; ${FONT} display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px 10px 16px;
       border: 0; border-radius: 999px; cursor: pointer; background: ${accent}; color: #fff; font-weight: 600;
       box-shadow: 0 6px 20px rgba(0,0,0,.2); transition: transform .15s, box-shadow .15s, bottom .2s;
@@ -698,7 +698,7 @@ export function renderPopup(notice, callbacks) {
     :host(.full) .cover .content { min-height: 0; flex: 1; padding: 48px; max-width: 760px; }
     :host(.full) .image { background: #000; align-items: center; justify-content: center; }
     :host(.full) h2 { font-size: 34px; }
-    :host(.corner) .wrap { inset: auto 0 0 0; justify-content: ${left ? "flex-start" : "flex-end"}; align-items: flex-end; }
+    :host(.corner) .wrap { inset: auto 0 var(--analytics-banner-${left ? "left" : "right"}, 0px) 0; justify-content: ${left ? "flex-start" : "flex-end"}; align-items: flex-end; }
     :host(.corner) .pop { width: 360px; border-radius: 14px; max-height: calc(100vh - 32px); }
     :host(.corner) .side { width: 360px; flex-direction: column; }
     :host(.corner) .side .media { width: 100%; aspect-ratio: 16 / 9; }
