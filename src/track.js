@@ -2039,6 +2039,19 @@ function pushForm(event) {
   if (formEvents.length >= HEATMAP_BATCH) sendHeatmapClicks();
 }
 const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+// A spam trap: a box to type in drawn where no person can reach it, so only a
+// bot fills it in. Placed above or left of the page, shrunk to a pixel, or
+// kept out of both screen readers and the tab order. Never a checkbox, radio
+// or file input: sites hide the real one those ways and draw their own. A
+// field with no box at all (a step not shown yet) isn't one either: shown()
+// already leaves that out.
+const TYPED_FIELD = /^(text|email|tel|url|number|password|search|textarea)$/;
+function trapField(el) {
+  if (!TYPED_FIELD.test(el.type) || !el.getClientRects().length) return false;
+  const box = el.getBoundingClientRect();
+  return box.right + scrollX <= 0 || box.bottom + scrollY <= 0 || (box.width <= 1 && box.height <= 1)
+    || (el.tabIndex < 0 && Boolean(el.closest("[aria-hidden=true]")));
+}
 function autofilled(el) {
   for (const selector of [":autofill", ":-webkit-autofill"]) {
     try {
@@ -2062,12 +2075,13 @@ function formSubmitted(root) {
   watchFormSend(root);
   const slots = fieldSlots(root);
   pushForm({ k: "submit", f: state.key, c: slots.length, ft: state.reached.size, ms: Date.now() - state.at });
-  // Which visible fields were sent empty or filled in by the browser.
+  // Which visible fields were sent empty or filled in by the browser. A spam
+  // trap is always empty, which says nothing about the form.
   let sent = 0;
   slots.forEach((slot, index) => {
     if (sent >= FORM_FILL_MAX) return;
     const el = typeof slot === "string" ? root.querySelector(`input[type=radio][name="${CSS.escape(slot.slice(6))}"]`) : slot;
-    if (!el || !shown(el)) return;
+    if (!el || !shown(el) || trapField(el)) return;
     const empty = fieldEmpty(el, root);
     const auto = !empty && autofilled(el);
     if (!empty && !auto) return;
